@@ -1,0 +1,19 @@
+﻿@inherits LayoutComponentBase
+@layout Studify.Components.Layout.MainLayout
+
+<div class="account-page account-page-wide">
+    <header class="account-head">
+        <h1>Профиль</h1>
+        <p>Данные учётной записи, почта, пароль и способы входа.</p>
+    </header>
+
+    <div class="account-layout">
+        <aside class="account-nav surface">
+            <ManageNavMenu/>
+        </aside>
+
+        <div class="account-body surface">
+            @Body
+        </div>
+    </div>
+</div>

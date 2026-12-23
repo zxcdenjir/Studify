@@ -1,0 +1,586 @@
+@page "/tasks/{TaskId:int}/submit"
+@attribute [Authorize]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using System.ComponentModel.DataAnnotations
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager NavigationManager
+@inject UploadedFileStorage Storage
+@inject SystemSettingsService Settings
+@inject UserScopeService UserScope
+@inject ILogger<SubmitTask> Logger
+@inject TerminologyService T
+
+<PageTitle>@(task is null ? "Сдача работы" : $"Сдача работы: {task.Title}") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Сдача работы</span>
+        <h1 class="page-title">@(task?.Title ?? "Задание")</h1>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="tasks">
+            <Icon Name="tasks" Class="icon-sm"/> К заданиям
+        </a>
+    </div>
+</section>
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger mb-3" role="alert">@errorMessage</div>
+}
+
+@if (task is null)
+{
+    @if (isStaff)
+    {
+        <div class="empty-state surface is-alert">
+            <Icon Name="pen"/>
+            <h3>@T.S("Преподаватель не сдаёт работы")</h3>
+            <p>@T.S("Работу прикрепляет студент, которому назначено задание.")</p>
+            <a class="btn btn-ghost btn-sm mt-3" href="tasks">Вернуться к заданиям</a>
+        </div>
+    }
+    else
+    {
+        <div class="empty-state surface is-alert">
+            <Icon Name="alert"/>
+            <h3>Задание недоступно</h3>
+            <p>
+                @T.S("Возможно, оно не назначено вашей группе или уже удалено. Вернитесь к списку и проверьте, что задание там есть.")
+            </p>
+            <a class="btn btn-ghost btn-sm mt-3" href="tasks">Вернуться к заданиям</a>
+        </div>
+    }
+}
+else
+{
+    <div class="submit-layout">
+        <div class="submit-main">
+            @if (!string.IsNullOrWhiteSpace(task.Description))
+            {
+                <section class="task-brief surface surface-pad">
+                    <span class="side-label">Что нужно сделать</span>
+                    <p class="task-brief-text">@task.Description</p>
+                </section>
+            }
+
+            @if (latest is not null)
+            {
+                <section class="current-submission surface surface-pad">
+                    <div class="current-head">
+                        <span class="side-label">Последняя попытка</span>
+                        <span class="chip @SubmissionTone">
+                            <span class="dot"></span>@SubmissionLabel
+                        </span>
+                        @if (latest.IsAfterRevision)
+                        {
+                            <span class="chip tone-brand">
+                                <span class="dot"></span>После доработки
+                            </span>
+                        }
+                    </div>
+
+                    <a class="file-chip" href="tasks/@TaskId/submissions/@latest.Id/file"
+                       title="Скачать «@latest.FileName»">
+                        <Icon Name="paperclip" Class="icon-sm"/>
+                        <span class="file-name">@latest.FileName</span>
+                        <span class="file-size">@SizeLabel(latest.SizeBytes)</span>
+                    </a>
+
+                    <p class="current-meta">
+                        Отправлено @latest.SubmittedAt.ToLocalTime().ToString("d MMMM, HH:mm", Ru)
+                        @if (latest.Score is { } score)
+                        {
+                            <span class="current-score">Оценка: <strong>@score</strong> из @task.MaxScore</span>
+                        }
+                    </p>
+
+                    @if (!string.IsNullOrWhiteSpace(latest.Comment))
+                    {
+                        <div class="current-comment">
+                            <span class="current-comment-label">Ваш комментарий</span>
+                            <p>@latest.Comment</p>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(latest.Feedback))
+                    {
+                        <div class="submission-feedback">
+                            <span class="current-comment-label">@T.S("Комментарий преподавателя")</span>
+                            <p>@latest.Feedback</p>
+                        </div>
+                    }
+                </section>
+            }
+
+            @if (!task.IsOpen)
+            {
+                <div class="alert alert-warning" role="status">
+                    @T.S("Задание закрыто для вашей группы. Преподаватель ещё не открыл сдачу — отправлять работу нельзя.")
+                </div>
+            }
+            else if (DeadlinePassed)
+            {
+                <div class="alert alert-warning" role="status">
+                    @T.S("Срок сдачи истёк. Новая отправка недоступна. Если преподаватель вернёт работу на доработку, срок нужно будет продлить.")
+                </div>
+            }
+            else if (latest?.Status == SubmissionStatus.Submitted)
+            {
+                <div class="alert alert-info" role="status">
+                    @T.S("Работа уже на проверке. Дождитесь результата — после проверки здесь появится оценка и комментарий преподавателя.")
+                </div>
+            }
+            else if (latest?.Status == SubmissionStatus.Reviewed)
+            {
+                <div class="alert alert-info" role="status">
+                    @T.S("Работа проверена. Если нужно пересдать её, попросите преподавателя вернуть работу на доработку.")
+                </div>
+            }
+            else
+            {
+                <section class="account-card surface">
+                    <div class="submit-form-head">
+                        <h2>@(latest is null ? "Отправить работу" : "Отправить повторно после доработки")</h2>
+                        @if (latest is not null)
+                        {
+                            <p class="form-text mb-0">
+                                @T.S("Новая попытка сохранится в истории. Преподаватель увидит, что работа отправлена после доработки.")
+                            </p>
+                        }
+                        else
+                        {
+                            <p class="form-text mb-0">
+                                Файл можно отправить один раз. Пока работу не проверили, заменить его нельзя.
+                            </p>
+                        }
+                    </div>
+
+                    <EditForm Model="Input" method="post" enctype="multipart/form-data" Enhance="false"
+                              OnValidSubmit="SubmitWork" FormName="submitWork" data-unsaved-guard>
+                        <DataAnnotationsValidator/>
+                        <ValidationSummary class="text-danger" role="alert"/>
+
+                        <div class="field">
+                            <label for="InputFile" class="form-label">Файл с работой</label>
+                            <input type="file" id="InputFile" name="File" class="form-control form-file"
+                                   required aria-describedby="submission-file-hint"
+                                   data-max-bytes="@MaxUploadBytes"
+                                   data-max-label="@MaxUploadLabel"/>
+                            <div class="form-text" id="submission-file-hint">
+                                Обязательно. Один файл не больше @MaxUploadLabel — архив, документ или изображение.
+                                <span class="file-selection" data-file-hint-for="InputFile"></span>
+                            </div>
+                            <div class="file-preview" data-file-preview-for="InputFile" hidden></div>
+                            @if (!string.IsNullOrEmpty(fileError))
+                            {
+                                <div class="text-danger" role="alert">@fileError</div>
+                            }
+                        </div>
+
+                        <div class="field">
+                            <label for="Input.Comment" class="form-label">Комментарий</label>
+                            <InputTextArea @bind-Value="Input.Comment" id="Input.Comment"
+                                           class="form-control" rows="4" maxlength="2000"
+                                           placeholder="Необязательно: что сделано, на что обратить внимание."/>
+                            <ValidationMessage For="() => Input.Comment"/>
+                        </div>
+
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary" disabled="@isSaving">
+                                @(isSaving ? "Отправляем…" : SubmitActionLabel)
+                            </button>
+                            <a class="btn btn-ghost" href="tasks">Отмена</a>
+                        </div>
+                    </EditForm>
+                </section>
+            }
+        </div>
+
+        <aside class="submit-side">
+            <section class="side-card surface surface-pad">
+                <span class="side-label">Дедлайн</span>
+                <div class="deadline-head">
+                    @if (task.Deadline is { } deadline)
+                    {
+                        <span class="deadline-date">
+                            <strong>@deadline.ToLocalTime().Day</strong>
+                            <span>@MonthGenitive(deadline)</span>
+                        </span>
+                        <div>
+                            <strong>@deadline.ToLocalTime().ToString("HH:mm", Ru)</strong>
+                            <small>@DeadlineHint(deadline)</small>
+                        </div>
+                    }
+                    else
+                    {
+                        <div>
+                            <strong>Без дедлайна</strong>
+                            <small>сдать можно в любое время, пока задание открыто</small>
+                        </div>
+                    }
+                </div>
+            </section>
+
+            @if (task.Files.Count > 0)
+            {
+                <section class="side-card surface surface-pad">
+                    <span class="side-label">@T.S("Файлы преподавателя")</span>
+                    <div class="side-files">
+                        @foreach (var file in task.Files)
+                        {
+                            <a class="file-chip" href="tasks/@TaskId/files/@file.Id"
+                               title="Скачать «@file.Name»">
+                                <Icon Name="paperclip" Class="icon-sm"/>
+                                <span class="file-name">@file.Name</span>
+                                <span class="file-size">@SizeLabel(file.SizeBytes)</span>
+                            </a>
+                        }
+                    </div>
+                </section>
+            }
+
+            <section class="side-card surface surface-pad">
+                <span class="side-label">Оценка</span>
+                <p class="score-max"><strong>до @task.MaxScore</strong> <span>баллов</span></p>
+            </section>
+        </aside>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter] public int TaskId { get; set; }
+
+    [SupplyParameterFromForm] private InputModel Input { get; set; } = default!;
+
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    private UserScope scope = Studify.Services.UserScope.Anonymous;
+    private int maxUploadSizeMb = SystemSetting.DefaultMaxUploadSizeMb;
+    private TaskInfo? task;
+    private SubmissionInfo? latest;
+    private bool isStaff;
+    private bool isSaving;
+    private string? fileError;
+    private string? errorMessage;
+
+    private long MaxUploadBytes => SystemSetting.UploadBytes(maxUploadSizeMb);
+    private string MaxUploadLabel => SystemSetting.UploadLabel(maxUploadSizeMb);
+
+    private bool DeadlinePassed =>
+        task?.Deadline is { } deadline && deadline <= DateTimeOffset.UtcNow;
+
+    private bool CanSubmit =>
+        task is { IsOpen: true }
+        && !isStaff
+        && !DeadlinePassed
+        && (latest is null || latest.Status == SubmissionStatus.NeedsRevision);
+
+    private string SubmissionLabel => latest?.Status switch
+    {
+        SubmissionStatus.Submitted => "На проверке",
+        SubmissionStatus.Reviewed => "Проверено",
+        SubmissionStatus.NeedsRevision => "На доработке",
+        _ => "Не сдано"
+    };
+
+    private string SubmissionTone => latest?.Status switch
+    {
+        SubmissionStatus.Submitted => "tone-amber",
+        SubmissionStatus.Reviewed => "tone-mint",
+        SubmissionStatus.NeedsRevision => "tone-rose",
+        _ => "tone-slate"
+    };
+
+    private string SubmitActionLabel => latest switch
+    {
+        { Status: SubmissionStatus.NeedsRevision } => "Отправить повторно",
+        _ => "Отправить работу"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new InputModel();
+
+        try
+        {
+            var settings = await Settings.GetAsync();
+            maxUploadSizeMb = settings.MaxUploadSizeMb;
+
+            scope = await UserScope.GetAsync();
+            if (scope.UserId is null)
+            {
+                errorMessage = "Не удалось определить пользователя. Войдите заново.";
+                return;
+            }
+
+            isStaff = scope.IsStaff;
+
+            if (isStaff || scope.GroupId is null)
+            {
+                // Преподавателю и студенту без группы показываем пустое состояние,
+                // не раскрывая, существует ли задание.
+                return;
+            }
+
+            task = await DbContext.TaskGroups
+                .AsNoTracking()
+                .StudentTaskGroups(scope)
+                .Where(link => link.TaskId == TaskId)
+                .Select(link => new TaskInfo(
+                    link.CourseTask!.Id,
+                    link.CourseTask.Title,
+                    link.CourseTask.Description,
+                    link.CourseTask.MaxScore,
+                    link.CourseTask.Teacher != null
+                        ? link.CourseTask.Teacher.FullName
+                        : T.S("Преподаватель не указан"),
+                    link.IsOpen,
+                    link.Deadline,
+                    link.CourseTask.Attachments
+                        .OrderBy(attachment => attachment.FileName)
+                        .Select(attachment => new FileRow(
+                            attachment.Id,
+                            attachment.FileName,
+                            attachment.SizeBytes))
+                        .ToList()))
+                .FirstOrDefaultAsync();
+
+            if (task is null)
+            {
+                return;
+            }
+
+            latest = await DbContext.TaskSubmissions
+                .AsNoTracking()
+                .Where(submission => submission.TaskId == TaskId && submission.StudentId == scope.UserId)
+                .OrderByDescending(submission => submission.SubmittedAt)
+                .ThenByDescending(submission => submission.Id)
+                .Select(submission => new SubmissionInfo(
+                    submission.Id,
+                    submission.FileName,
+                    submission.SizeBytes,
+                    submission.Comment,
+                    submission.SubmittedAt,
+                    submission.Status,
+                    submission.IsAfterRevision,
+                    submission.Score,
+                    submission.Feedback))
+                .FirstOrDefaultAsync();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить страницу сдачи задания {TaskId}", TaskId);
+            errorMessage = "Не удалось загрузить задание. Обновите страницу и попробуйте ещё раз.";
+        }
+    }
+
+    private async Task SubmitWork()
+    {
+        if (isSaving || isStaff || string.IsNullOrEmpty(scope.UserId) || task is null)
+        {
+            return;
+        }
+
+        if (!CanSubmit)
+        {
+            errorMessage = latest?.Status switch
+            {
+                SubmissionStatus.Submitted => "Работа уже на проверке. Дождитесь результата.",
+                SubmissionStatus.Reviewed => "Работа уже проверена. Повторная отправка недоступна.",
+                _ when !task.IsOpen => "Задание закрыто — отправка недоступна.",
+                _ when DeadlinePassed => "Срок сдачи истёк — отправка недоступна.",
+                _ => "Сейчас нельзя отправить работу."
+            };
+            return;
+        }
+
+        fileError = null;
+        errorMessage = null;
+
+        var file = UploadedFile;
+
+        if (file is null)
+        {
+            fileError = "Прикрепите файл с работой.";
+            return;
+        }
+
+        if (file.Length > MaxUploadBytes)
+        {
+            fileError = $"Файл «{file.FileName}» больше {MaxUploadLabel}.";
+            return;
+        }
+
+        isSaving = true;
+        string? storedName = null;
+
+        try
+        {
+            // Перед сохранением ещё раз проверяем последнюю попытку: за время заполнения
+            // формы преподаватель мог вернуть работу, а студент — отправить новую.
+            var previousStatus = await DbContext.TaskSubmissions
+                .AsNoTracking()
+                .Where(submission => submission.TaskId == TaskId && submission.StudentId == scope.UserId)
+                .OrderByDescending(submission => submission.SubmittedAt)
+                .ThenByDescending(submission => submission.Id)
+                .Select(submission => (SubmissionStatus?)submission.Status)
+                .FirstOrDefaultAsync();
+
+            if (previousStatus is SubmissionStatus.Submitted or SubmissionStatus.Reviewed)
+            {
+                errorMessage = previousStatus == SubmissionStatus.Submitted
+                    ? "Работа уже на проверке. Дождитесь результата."
+                    : "Работа уже проверена. Повторная отправка недоступна.";
+                return;
+            }
+
+            var isAfterRevision = previousStatus == SubmissionStatus.NeedsRevision;
+
+            // Сначала файл на диск, затем строка в БД: при сбое удаляем файл,
+            // чтобы не оставлять мусор в App_Data.
+            var stored = await Storage.SaveSubmissionAsync(file);
+            storedName = stored.StoredName;
+
+            var submission = new TaskSubmission
+            {
+                TaskId = TaskId,
+                StudentId = scope.UserId,
+                FileName = stored.FileName,
+                StoredName = stored.StoredName,
+                ContentType = stored.ContentType,
+                SizeBytes = stored.SizeBytes,
+                Comment = string.IsNullOrWhiteSpace(Input.Comment) ? null : Input.Comment.Trim(),
+                SubmittedAt = DateTimeOffset.UtcNow,
+                IsAfterRevision = isAfterRevision,
+                Status = SubmissionStatus.Submitted
+            };
+
+            DbContext.TaskSubmissions.Add(submission);
+            await DbContext.SaveChangesAsync();
+
+            Logger.LogInformation(
+                "Студент {StudentId} отправил работу по заданию {TaskId}, попытка {SubmissionId}, после доработки: {IsAfterRevision}",
+                scope.UserId,
+                TaskId,
+                submission.Id,
+                isAfterRevision);
+
+            NavigationManager.NavigateTo(isAfterRevision ? "tasks?submitted=revision" : "tasks?submitted=1", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось сохранить сдачу задания {TaskId}", TaskId);
+
+            if (storedName is not null)
+            {
+                Storage.DeleteSubmission(storedName);
+            }
+
+            errorMessage = "Не удалось отправить работу. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private IFormFile? UploadedFile =>
+        HttpContext is not null && HttpContext.Request.HasFormContentType
+            ? HttpContext.Request.Form.Files.GetFile("File") is { Length: > 0 } file ? file : null
+            : null;
+
+    private static string MonthGenitive(DateTimeOffset value)
+    {
+        var text = value.ToLocalTime().ToString("d MMMM", Ru);
+        return text[(text.IndexOf(' ') + 1)..];
+    }
+
+    private static string DeadlineHint(DateTimeOffset deadline)
+    {
+        var now = DateTimeOffset.Now;
+
+        if (deadline <= now)
+        {
+            return "срок сдачи истёк — отправка закрыта";
+        }
+
+        var days = (deadline.ToLocalTime().Date - now.Date).Days;
+
+        return days switch
+        {
+            0 => "сегодня",
+            1 => "завтра",
+            _ => $"осталось {days} {PluralDays(days)}"
+        };
+    }
+
+    private static string PluralDays(int days)
+    {
+        var lastTwo = days % 100;
+
+        if (lastTwo is >= 11 and <= 14)
+        {
+            return "дней";
+        }
+
+        return (days % 10) switch
+        {
+            1 => "день",
+            2 or 3 or 4 => "дня",
+            _ => "дней"
+        };
+    }
+
+    private static string SizeLabel(long bytes)
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} Б";
+        }
+
+        return bytes < 1024 * 1024
+            ? $"{(bytes / 1024.0).ToString("0.#", Ru)} КБ"
+            : $"{(bytes / (1024.0 * 1024.0)).ToString("0.#", Ru)} МБ";
+    }
+
+    private sealed record TaskInfo(
+        int Id,
+        string Title,
+        string Description,
+        int MaxScore,
+        string Teacher,
+        bool IsOpen,
+        DateTimeOffset? Deadline,
+        List<FileRow> Files);
+
+    private sealed record FileRow(int Id, string Name, long SizeBytes);
+
+    private sealed record SubmissionInfo(
+        int Id,
+        string FileName,
+        long SizeBytes,
+        string? Comment,
+        DateTimeOffset SubmittedAt,
+        SubmissionStatus Status,
+        bool IsAfterRevision,
+        int? Score,
+        string? Feedback);
+
+    private sealed class InputModel
+    {
+        [StringLength(2000, ErrorMessage = "Комментарий должен содержать не более 2000 символов.")]
+        public string? Comment { get; set; }
+    }
+}

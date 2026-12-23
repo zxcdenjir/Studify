@@ -1,0 +1,231 @@
+.user-edit-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 20px;
+    align-items: start;
+}
+
+.user-edit-main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+}
+
+.user-edit-side {
+    position: sticky;
+    top: 88px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.user-summary {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.user-summary-text {
+    flex: 1;
+    min-width: 180px;
+}
+
+.user-summary-text strong {
+    display: block;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--ink-900);
+    overflow-wrap: anywhere;
+}
+
+.user-summary-text span {
+    display: block;
+    margin-top: 2px;
+    font-size: 12.5px;
+    color: var(--ink-500);
+    overflow-wrap: anywhere;
+}
+
+.user-summary-roles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.user-form-head {
+    margin-bottom: 18px;
+}
+
+.user-form-head h2 {
+    margin: 0 0 6px;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+}
+
+.user-role-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.user-role-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    cursor: pointer;
+    transition: border-color var(--m-in) var(--ease), background-color var(--m-in) var(--ease);
+}
+
+.user-role-option:hover {
+    border-color: var(--line-strong);
+    background: var(--surface);
+}
+
+.user-role-option .form-check-input {
+    margin-top: 2px;
+    flex: none;
+}
+
+.user-role-option.is-disabled {
+    cursor: not-allowed;
+    opacity: .72;
+}
+
+.user-role-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.user-role-text strong {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink-900);
+}
+
+.user-role-text small {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--ink-500);
+}
+
+.user-form-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 22px;
+}
+
+.user-form-actions .btn-primary {
+    min-width: 180px;
+}
+
+/* ---------- Опасная зона ---------- */
+
+.user-danger {
+    border-color: color-mix(in srgb, var(--red-pen) 28%, var(--line));
+}
+
+.user-danger-facts {
+    list-style: none;
+    margin: 0 0 14px;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+}
+
+.user-danger-facts li {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 9px 11px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+}
+
+.user-danger-facts span {
+    font-size: 11.5px;
+    color: var(--ink-500);
+}
+
+.user-danger-facts strong {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--ink-900);
+    font-variant-numeric: tabular-nums;
+}
+
+.user-danger-block {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 11px 13px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    color: var(--ink-600);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+.user-danger-block .icon {
+    flex: none;
+    margin-top: 2px;
+    color: var(--ink-400);
+}
+
+.user-danger-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid color-mix(in srgb, var(--red-pen) 35%, var(--line));
+    border-radius: var(--radius-md);
+    background: var(--red-pen-soft);
+}
+
+.user-danger-confirm p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--ink-700);
+}
+
+.user-danger-confirm strong {
+    color: var(--ink-900);
+}
+
+.user-danger-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+@media (max-width: 980px) {
+    .user-edit-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .user-edit-side {
+        position: static;
+    }
+}
+
+@media (max-width: 560px) {
+    .user-form-actions,
+    .user-form-actions .btn {
+        width: 100%;
+    }
+}

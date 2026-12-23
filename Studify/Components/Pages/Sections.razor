@@ -1,0 +1,323 @@
+@page "/sections"
+@attribute [Authorize]
+@rendermode InteractiveServer
+
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserScopeService UserScope
+@inject AuthenticationStateProvider AuthStateProvider
+@inject AuditLogService Audit
+@inject TerminologyService T
+
+<PageTitle>Предметы — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Управление</span>
+        <h1 class="page-title">Предметы</h1>
+    </div>
+    @if (isStaff)
+    {
+        <div class="page-actions">
+            <a class="btn btn-primary" href="sections/new">
+                <Icon Name="plus" Class="icon-sm"/> Новый предмет
+            </a>
+        </div>
+    }
+</section>
+
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="alert alert-success mb-3" role="status">@statusMessage</div>
+}
+
+@if (!string.IsNullOrEmpty(deleteError))
+{
+    <div class="alert alert-danger mb-3" role="alert">@deleteError</div>
+}
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем предметы"/>
+}
+else if (!isStaff)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="lock"/>
+        <h3>@T.S("Предметы доступны для управления преподавателям")</h3>
+        <p>@T.S("Студенты видят свои предметы на главной странице и в разделе «Предметы».")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="posts">К предметам</a>
+    </div>
+}
+else if (sections.Count == 0)
+{
+    <div class="empty-state surface">
+        <Icon Name="grid"/>
+        <h3>Предметов пока нет</h3>
+        <p>@T.S("Создайте первый предмет, выберите иконку и группы, которым он виден.")</p>
+        <a class="btn btn-primary btn-sm mt-3" href="sections/new">Создать первый предмет</a>
+    </div>
+}
+else
+{
+    <div class="surface sections-panel">
+        <ol class="sections-list">
+            @for (var i = 0; i < sections.Count; i++)
+            {
+                var section = sections[i];
+                var index = i;
+                <li class="section-admin-row">
+                    <span class="section-admin-order" aria-hidden="true">@(index + 1)</span>
+                    <a class="section-admin-link" href="posts?section=@section.Id"
+                       title="Открыть темы предмета «@section.Title»">
+                        <span class="section-admin-icon">
+                            <Icon Name="@SectionIcons.Resolve(section.Icon)" Class="icon-sm"/>
+                        </span>
+                        <span class="section-admin-text">
+                            <strong>@section.Title</strong>
+                            @if (!string.IsNullOrWhiteSpace(section.Description))
+                            {
+                                <span class="section-admin-desc">@section.Description</span>
+                            }
+                            <span class="section-admin-meta">
+                                <span class="chip chip-plain">
+                                    <Icon Name="user" Class="icon-sm"/>
+                                    @section.Owner.FullName
+                                </span>
+                                <span class="chip @(section.VisibleToAllGroups ? "tone-mint" : "tone-amber")">
+                                    <span class="dot"></span>
+                                    @VisibilityLabel(section)
+                                </span>
+                                <span class="section-admin-counts">
+                                    @section.Posts.Count @Plural(section.Posts.Count, "тема", "темы", "тем") ·
+                                    @section.Videos.Count @Plural(section.Videos.Count, "ролик", "ролика", "роликов")
+                                </span>
+                            </span>
+                        </span>
+                        <Icon Name="arrow-right" Class="icon-sm section-admin-arrow"/>
+                    </a>
+
+                    @if (pendingDeleteId == section.Id)
+                    {
+                        <div class="section-admin-confirm" role="group" aria-label="Подтверждение удаления">
+                            <span>Удалить предмет?</span>
+                            <button type="button" class="btn btn-danger btn-sm"
+                                    @onclick="() => DeleteAsync(section)">
+                                Удалить
+                            </button>
+                            <button type="button" class="btn btn-ghost btn-sm" @onclick="CancelDelete">
+                                Отмена
+                            </button>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="section-admin-actions">
+                            <button type="button" class="icon-btn icon-btn-sm"
+                                    title="Поднять предмет" aria-label="Поднять предмет «@section.Title»"
+                                    disabled="@(index == 0)"
+                                    @onclick="() => MoveAsync(index, -1)">
+                                <Icon Name="arrow-up" Class="icon-sm"/>
+                            </button>
+                            <button type="button" class="icon-btn icon-btn-sm"
+                                    title="Опустить предмет" aria-label="Опустить предмет «@section.Title»"
+                                    disabled="@(index == sections.Count - 1)"
+                                    @onclick="() => MoveAsync(index, 1)">
+                                <Icon Name="arrow-down" Class="icon-sm"/>
+                            </button>
+                            <a class="icon-btn icon-btn-sm" href="sections/@section.Id/edit"
+                               title="Изменить" aria-label="Изменить предмет «@section.Title»">
+                                <Icon Name="pen" Class="icon-sm"/>
+                            </a>
+                            <button type="button" class="icon-btn icon-btn-sm is-danger"
+                                    title="Удалить" aria-label="Удалить предмет «@section.Title»"
+                                    @onclick="() => AskDelete(section.Id)">
+                                <Icon Name="trash" Class="icon-sm"/>
+                            </button>
+                        </div>
+                    }
+                </li>
+            }
+        </ol>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "saved")]
+    public string? Saved { get; set; }
+
+    private List<Section> sections = [];
+    private bool isLoading = true;
+    private bool isStaff;
+    private bool isBusy;
+    private int? pendingDeleteId;
+    private string? statusMessage;
+    private string? deleteError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var scope = await UserScope.GetAsync();
+        isStaff = scope.IsStaff;
+
+        if (!isStaff)
+        {
+            isLoading = false;
+            return;
+        }
+
+        sections = await DbContext.Sections
+            .AsNoTracking()
+            .AsSplitQuery()
+            .VisibleSections(scope)
+            .Include(section => section.GroupVisibility)
+            .Include(section => section.Owner)
+            .Include(section => section.Posts)
+            .Include(section => section.Videos)
+            .OrderBy(section => section.SortOrder)
+            .ThenBy(section => section.Id)
+            .ToListAsync();
+
+        statusMessage = Saved switch
+        {
+            "created" => "Предмет создан.",
+            "updated" => "Предмет изменён.",
+            _ => null
+        };
+
+        isLoading = false;
+    }
+
+    private string VisibilityLabel(Section section)
+    {
+        if (section.VisibleToAllGroups)
+        {
+            return T.S("Все группы");
+        }
+
+        var count = section.GroupVisibility.Count;
+        return count == 0
+            ? T.S("Нет групп")
+            : T.S($"{count} {Plural(count, "группа", "группы", "групп")}");
+    }
+
+    private async Task MoveAsync(int index, int delta)
+    {
+        if (isBusy)
+        {
+            return;
+        }
+
+        var target = index + delta;
+        if (target < 0 || target >= sections.Count)
+        {
+            return;
+        }
+
+        isBusy = true;
+        var scope = await UserScope.GetAsync();
+        var all = await DbContext.Sections
+            .VisibleSections(scope)
+            .OrderBy(section => section.SortOrder)
+            .ThenBy(section => section.Id)
+            .ToListAsync();
+
+        var current = all.FirstOrDefault(section => section.Id == sections[index].Id);
+        var other = all.FirstOrDefault(section => section.Id == sections[target].Id);
+        if (current is null || other is null)
+        {
+            isBusy = false;
+            return;
+        }
+
+        (all[index], all[target]) = (all[target], all[index]);
+        for (var i = 0; i < all.Count; i++)
+        {
+            all[i].SortOrder = i + 1;
+        }
+
+        await DbContext.SaveChangesAsync();
+        sections = all.Select(section => sections.FirstOrDefault(item => item.Id == section.Id) ?? section).ToList();
+        foreach (var section in sections)
+        {
+            var source = all.First(item => item.Id == section.Id);
+            section.SortOrder = source.SortOrder;
+        }
+
+        sections = sections.OrderBy(section => section.SortOrder).ToList();
+        isBusy = false;
+    }
+
+    private void AskDelete(int sectionId)
+    {
+        pendingDeleteId = sectionId;
+    }
+
+    private void CancelDelete()
+    {
+        pendingDeleteId = null;
+    }
+
+    private async Task DeleteAsync(Section section)
+    {
+        if (isBusy)
+        {
+            return;
+        }
+
+        isBusy = true;
+        var postCount = await DbContext.Posts.CountAsync(post => post.SectionId == section.Id);
+        var videoCount = await DbContext.Videos.CountAsync(video => video.SectionId == section.Id);
+
+        if (postCount > 0 || videoCount > 0)
+        {
+            var details = postCount > 0 && videoCount > 0
+                ? $"темы ({postCount}) и видеоролики ({videoCount})"
+                : postCount > 0
+                    ? $"темы ({postCount})"
+                    : $"видеоролики ({videoCount})";
+
+            deleteError = $"В предмете «{section.Title}» есть {details}. Сначала перенесите или удалите их.";
+            statusMessage = null;
+            pendingDeleteId = null;
+            isBusy = false;
+            return;
+        }
+
+        DbContext.Sections.Remove(section);
+        await DbContext.SaveChangesAsync();
+
+        var actor = await UserScope.GetAsync();
+        await Audit.RecordAsync(
+            actor,
+            "section.deleted",
+            "section",
+            section.Id.ToString(),
+            $"Удалён предмет «{section.Title}».");
+
+        sections.Remove(section);
+        pendingDeleteId = null;
+        deleteError = null;
+        statusMessage = $"Предмет «{section.Title}» удалён.";
+        isBusy = false;
+    }
+
+    private static string Plural(int count, string one, string few, string many)
+    {
+        var mod100 = count % 100;
+        if (mod100 is >= 11 and <= 14)
+        {
+            return many;
+        }
+
+        return (count % 10) switch
+        {
+            1 => one,
+            2 or 3 or 4 => few,
+            _ => many
+        };
+    }
+}

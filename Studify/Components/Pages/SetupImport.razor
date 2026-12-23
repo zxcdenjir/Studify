@@ -1,0 +1,132 @@
+@page "/setup/import"
+@attribute [Authorize(Policy = ApplicationPolicies.AdminOnly)]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.Extensions.Caching.Memory
+
+@inject ApplicationState AppState
+@inject IMemoryCache Cache
+@inject NavigationManager NavigationManager
+@inject TerminologyService T
+
+<PageTitle>Импорт данных — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Первый запуск</span>
+        <h1 class="page-title">Импорт данных <span class="setup-muted">— шаг 5 из 5</span></h1>
+        <p class="page-lead">Перенесите данные из ZIP-архива Studify или пропустите этот шаг и завершите настройку.</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="setup">
+            <span class="icon-back"><Icon Name="arrow-right" Class="icon-sm"/></span> Назад в мастер
+        </a>
+    </div>
+</section>
+
+@if (completedAlready)
+{
+    <div class="empty-state surface">
+        <Icon Name="check"/>
+        <h3>Первичная настройка уже завершена</h3>
+        <p>Импорт данных доступен в разделе «Импорт и экспорт» под администратором.</p>
+        <a class="btn btn-primary btn-sm mt-3" href="Account/Login">Перейти ко входу</a>
+    </div>
+}
+else
+{
+    <SetupProgress CurrentStep="5"/>
+
+    @if (report is not null)
+    {
+        <TransferReportView Report="report"/>
+    }
+    else if (!string.IsNullOrEmpty(ReportId))
+    {
+        <div class="alert alert-warning mb-3" role="status">
+            Отчёт об импорте не найден или устарел. Если импорт уже выполнялся, проверьте данные в разделах приложения.
+        </div>
+    }
+
+    <div class="setup-import-grid">
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>Импорт из ZIP</h2>
+            </div>
+            <form class="transfer-form" method="post" action="setup/import/run" enctype="multipart/form-data" data-enhance="false" data-busy-submit>
+                <AntiforgeryToken/>
+
+                <div class="field">
+                    <label for="SetupArchive" class="form-label">ZIP-архив экспорта Studify</label>
+                    <input type="file" id="SetupArchive" name="archive" class="form-control form-file" accept=".zip,application/zip" required/>
+                    <div class="form-text">Архив создаётся в разделе «Импорт и экспорт» или на другой установке Studify.</div>
+                </div>
+
+                <fieldset class="transfer-fieldset">
+                    <legend>Какие разделы импортировать</legend>
+                    <div class="transfer-checks">
+                        @foreach (var category in TransferCategories.All)
+                        {
+                            <label class="form-check transfer-check">
+                                <input class="form-check-input" type="checkbox" name="categories" value="@category.Key" checked/>
+                                <span class="form-check-label">
+                                    <strong>@TransferCategories.Title(category.Key, T.IsSchoolMode)</strong>
+                                    <small>@T.S(TransferCategories.Hint(category.Key, T.IsSchoolMode))</small>
+                                </span>
+                            </label>
+                        }
+                    </div>
+                    <p class="form-text">@T.S("Если выбрать раздел без зависимых данных, импорт пропустит записи и покажет это в отчёте.")</p>
+                </fieldset>
+
+                <ImportModeOptions/>
+
+                <label class="form-check">
+                    <input class="form-check-input" type="checkbox" name="usePasswords" value="true"/>
+                    <span class="form-check-label">Использовать хэши паролей из архива, если они есть <small>пользователи сохранят старые пароли</small></span>
+                </label>
+
+                <div class="transfer-actions">
+                    <button type="submit" class="btn btn-primary" data-busy-text="Импортируем…">
+                        <Icon Name="upload" Class="icon-sm"/> Импортировать данные
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        <aside class="surface surface-pad">
+            <div class="section-head">
+                <h2>Завершение</h2>
+            </div>
+            <p class="form-text">
+                Импорт можно пропустить. После завершения настройки вы попадёте на страницу входа и сможете войти под созданным администратором.
+            </p>
+            <form method="post" action="setup/complete" data-enhance="false" data-busy-submit class="mt-3">
+                <AntiforgeryToken/>
+                <button type="submit" class="btn btn-primary w-100" data-busy-text="Завершаем…">
+                    Завершить настройку
+                </button>
+            </form>
+        </aside>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "report")]
+    public string? ReportId { get; set; }
+
+    private bool completedAlready;
+    private ImportReport? report;
+
+    protected override void OnInitialized()
+    {
+        if (AppState.SetupCompleted)
+        {
+            completedAlready = true;
+            return;
+        }
+
+        report = TransferReportStore.Take(Cache, ReportId);
+    }
+}

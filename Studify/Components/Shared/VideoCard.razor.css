@@ -1,0 +1,129 @@
+.video-card {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.video-card-media {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 16 / 9;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-sunken);
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.video-card-media::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 50% 50%, var(--accent-soft) 0%, transparent 65%);
+    opacity: .7;
+    pointer-events: none;
+}
+
+.video-card-play {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 54px;
+    height: 54px;
+    border: 1px solid var(--line-strong);
+    border-radius: 50%;
+    background: var(--surface);
+    box-shadow: 0 6px 16px rgb(16 24 40 / .08);
+    transition: transform var(--m-in) var(--ease), border-color var(--m-in) var(--ease),
+        box-shadow var(--m-in) var(--ease);
+}
+
+.video-card-format {
+    position: absolute;
+    z-index: 1;
+    top: 10px;
+    right: 10px;
+    padding: 2px 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink-500);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .05em;
+}
+
+.video-card-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 16px 16px;
+}
+
+.video-card-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.video-card h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.video-card h2 a {
+    color: var(--ink-900);
+    text-decoration: none;
+}
+
+.video-card h2 a:hover {
+    color: var(--accent);
+}
+
+.video-card p {
+    display: -webkit-box;
+    margin: 0;
+    overflow: hidden;
+    color: var(--ink-500);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.video-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 8px;
+}
+
+.video-card-date {
+    color: var(--ink-400);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.video-card-actions {
+    display: flex;
+    gap: 6px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .video-card-media:hover .video-card-play {
+        transform: scale(1.05);
+        border-color: var(--accent);
+        box-shadow: 0 8px 20px rgb(16 24 40 / .12);
+    }
+}

@@ -1,0 +1,41 @@
+﻿@page "/Error"
+@using System.Diagnostics
+
+<PageTitle>Ошибка — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <h1 class="page-title">Ошибка</h1>
+        <p class="page-lead">При обработке запроса произошла ошибка. Попробуйте обновить страницу.</p>
+    </div>
+</section>
+
+@if (ShowRequestId)
+{
+    <p class="text-muted">
+        Идентификатор запроса: <code>@RequestId</code>
+    </p>
+}
+
+<div class="surface surface-pad error-note">
+    <h3>Режим разработки</h3>
+    <p>
+        В режиме <strong>Development</strong> отображаются подробные сведения о произошедшей ошибке.
+    </p>
+    <p>
+        <strong>Не включайте режим разработки на опубликованном сайте.</strong>
+        Это может привести к показу пользователям конфиденциальных сведений об ошибке.
+        Для локальной отладки задайте переменной среды <strong>ASPNETCORE_ENVIRONMENT</strong> значение <strong>Development</strong>
+        и перезапустите приложение.
+    </p>
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+    private bool ShowRequestId => !string.IsNullOrEmpty(RequestId);
+
+    protected override void OnInitialized() =>
+        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

@@ -1,0 +1,164 @@
+@page "/transfer"
+@attribute [Authorize(Policy = ApplicationPolicies.AdminOnly)]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.Extensions.Caching.Memory
+
+@inject IMemoryCache Cache
+@inject ILogger<Transfer> Logger
+@inject TerminologyService T
+
+<PageTitle>Импорт и экспорт данных — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Администрирование</span>
+        <h1 class="page-title">Импорт и экспорт данных</h1>
+        <p class="page-lead">
+            Перенос данных между установками Studify: ZIP-архив с JSON и файлами (изображения, видео, вложения и сдачи).
+        </p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="settings">
+            <Icon Name="settings" Class="icon-sm"/> Настройки
+        </a>
+        <a class="btn btn-ghost" href="cabinet">
+            <Icon Name="user" Class="icon-sm"/> В кабинет
+        </a>
+    </div>
+</section>
+
+@if (!string.IsNullOrEmpty(Error))
+{
+    <div class="alert alert-danger mb-3" role="alert">@Error</div>
+}
+
+@if (report is not null)
+{
+    <TransferReportView Report="report"/>
+}
+
+@if (previewEntry is not null)
+{
+    <TransferPreviewView Entry="previewEntry" PreviewId="@PreviewId"/>
+}
+
+<div class="transfer-grid">
+    <section class="surface surface-pad">
+        <div class="section-head">
+            <h2>Экспорт</h2>
+        </div>
+        <p class="form-text mb-3">
+            @T.S("Отметьте разделы, которые нужно выгрузить. Файлы изображений, видео, вложений и сдач попадут в архив. Для тем нужны предметы и пользователи; для заданий — предметы, темы, пользователи и группы.")
+        </p>
+        <form class="transfer-form" method="post" action="transfer/export/run" data-enhance="false" data-busy-submit>
+            <AntiforgeryToken/>
+
+            <fieldset class="transfer-fieldset">
+                <legend>Что экспортировать</legend>
+                <div class="transfer-checks">
+                    @foreach (var category in TransferCategories.All)
+                    {
+                        <label class="form-check transfer-check">
+                            <input class="form-check-input" type="checkbox" name="categories" value="@category.Key" checked/>
+                            <span class="form-check-label">
+                                <strong>@TransferCategories.Title(category.Key, T.IsSchoolMode)</strong>
+                                <small>@T.S(TransferCategories.Hint(category.Key, T.IsSchoolMode))</small>
+                            </span>
+                        </label>
+                    }
+                </div>
+            </fieldset>
+
+            <label class="form-check transfer-password-option">
+                <input class="form-check-input" type="checkbox" name="passwords" value="true"/>
+                <span class="form-check-label">
+                    <strong>Включить хэши паролей пользователей</strong>
+                    <small>По умолчанию выключено. С включённой галочкой пользователи сохранят старые пароли после импорта; такой архив считается чувствительным и его нужно хранить в защищённом месте.</small>
+                </span>
+            </label>
+
+            <div class="transfer-actions">
+                <button type="submit" class="btn btn-primary" data-busy-text="Собираем архив…">
+                    <Icon Name="download" Class="icon-sm"/> Скачать ZIP-архив
+                </button>
+            </div>
+        </form>
+    </section>
+
+    <section class="surface surface-pad">
+        <div class="section-head">
+            <h2>Импорт</h2>
+        </div>
+        <p class="form-text mb-3">
+            Загрузите ZIP-архив экспорта Studify. По умолчанию импорт только дополняет базу и пропускает совпадения —
+            это безопасно для уже заполненной установки.
+        </p>
+        <form class="transfer-form" method="post" action="transfer/import/run" enctype="multipart/form-data" data-enhance="false" data-busy-submit>
+            <AntiforgeryToken/>
+
+            <div class="field">
+                <label for="TransferArchive" class="form-label">ZIP-архив экспорта Studify</label>
+                <input type="file" id="TransferArchive" name="archive" class="form-control form-file" accept=".zip,application/zip" required/>
+                <div class="form-text">Можно выбрать те же разделы, что и при экспорте — лишние данные из архива не будут импортированы.</div>
+            </div>
+
+            <fieldset class="transfer-fieldset">
+                <legend>Какие разделы импортировать</legend>
+                <div class="transfer-checks">
+                    @foreach (var category in TransferCategories.All)
+                    {
+                        <label class="form-check transfer-check">
+                            <input class="form-check-input" type="checkbox" name="categories" value="@category.Key" checked/>
+                            <span class="form-check-label">
+                                <strong>@TransferCategories.Title(category.Key, T.IsSchoolMode)</strong>
+                                <small>@T.S(TransferCategories.Hint(category.Key, T.IsSchoolMode))</small>
+                            </span>
+                        </label>
+                    }
+                </div>
+            </fieldset>
+
+            <ImportModeOptions/>
+
+            <label class="form-check">
+                <input class="form-check-input" type="checkbox" name="usePasswords" value="true"/>
+                <span class="form-check-label">Использовать хэши паролей из архива, если они есть</span>
+            </label>
+
+            <div class="transfer-actions">
+                <button type="submit" class="btn btn-ghost" formaction="transfer/preview/run" data-busy-text="Проверяем архив…">
+                    <Icon Name="check" Class="icon-sm"/> Проверить архив
+                </button>
+                <button type="submit" class="btn btn-primary" data-busy-text="Импортируем…">
+                    <Icon Name="upload" Class="icon-sm"/> Импортировать данные
+                </button>
+            </div>
+        </form>
+    </section>
+</div>
+
+@code {
+    [Parameter, SupplyParameterFromQuery(Name = "report")]
+    public string? ReportId { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "error")]
+    public string? Error { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "preview")]
+    public string? PreviewId { get; set; }
+
+    private ImportReport? report;
+    private TransferPreviewEntry? previewEntry;
+
+    protected override void OnInitialized()
+    {
+        report = TransferReportStore.Take(Cache, ReportId);
+        previewEntry = TransferPreviewStore.Get(Cache, PreviewId);
+        if (previewEntry is null)
+        {
+            PreviewId = null;
+        }
+    }
+}

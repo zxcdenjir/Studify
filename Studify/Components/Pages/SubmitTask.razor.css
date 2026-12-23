@@ -1,0 +1,178 @@
+.submit-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 20px;
+    align-items: start;
+}
+
+.submit-main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+}
+
+.submit-side {
+    position: sticky;
+    top: 88px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.task-brief-text {
+    margin: 0;
+    max-width: 76ch;
+    color: var(--ink-700);
+    font-size: 14px;
+    white-space: pre-line;
+}
+
+.current-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.current-head .side-label {
+    margin-bottom: 0;
+}
+
+.current-submission .file-chip {
+    background: var(--surface);
+}
+
+.current-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px 14px;
+    flex-wrap: wrap;
+    margin: 10px 0 0;
+    font-size: 12.5px;
+    color: var(--ink-500);
+    font-variant-numeric: tabular-nums;
+}
+
+.current-score {
+    color: var(--ink-700);
+}
+
+.current-score strong {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.score-max {
+    margin: 0 0 6px;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    color: var(--ink-900);
+    font-variant-numeric: tabular-nums;
+}
+
+.score-max span {
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: 0;
+    color: var(--ink-500);
+}
+
+.current-comment {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
+}
+
+.current-comment p,
+.submission-feedback p {
+    margin: 0;
+    color: var(--ink-700);
+    font-size: 13px;
+    white-space: pre-line;
+}
+
+.current-comment-label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-500);
+}
+
+.submit-form-head {
+    margin-bottom: 20px;
+}
+
+.submit-form-head h2 {
+    margin: 0 0 4px;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+}
+
+.form-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+}
+
+.form-actions .btn-primary {
+    min-width: 180px;
+}
+
+.side-files {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.side-files .file-chip {
+    max-width: 100%;
+}
+
+@media (max-width: 1100px) {
+    .submit-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .submit-side {
+        position: static;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
+    }
+}
+
+@media (max-width: 760px) {
+    .submit-side {
+        grid-template-columns: 1fr;
+    }
+
+    .account-card {
+        padding: 20px;
+    }
+
+    .form-actions .btn {
+        width: 100%;
+    }
+}

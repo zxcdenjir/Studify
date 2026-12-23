@@ -1,0 +1,440 @@
+@page "/groups"
+@attribute [Authorize(Policy = ApplicationPolicies.AdminOnly)]
+@rendermode InteractiveServer
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserScopeService UserScope
+@inject AuditLogService Audit
+@inject ILogger<Groups> Logger
+@inject TerminologyService T
+
+<PageTitle>@T.S("Учебные группы") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Администрирование</span>
+        <h1 class="page-title">@T.S("Учебные группы")</h1>
+        <p class="page-lead">@T.S("Группы определяют видимость предметов, назначение заданий и журнал студентов.")</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="users">
+            <Icon Name="users" Class="icon-sm"/> Пользователи
+        </a>
+        <a class="btn btn-ghost" href="cabinet">
+            <Icon Name="user" Class="icon-sm"/> В кабинет
+        </a>
+    </div>
+</section>
+
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="alert alert-success mb-3" role="status">@statusMessage</div>
+}
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger mb-3" role="alert">@errorMessage</div>
+}
+
+@if (isLoading)
+{
+    <LoadingState Title="@T.S("Загружаем группы")"/>
+}
+else
+{
+    <dl class="stat-grid">
+        <div class="stat">
+            <dt>@T.S("Всего групп")</dt>
+            <dd>@rows.Count</dd>
+        </div>
+        <div class="stat">
+            <dt>@T.S("Студентов в группах")</dt>
+            <dd>@rows.Sum(row => row.Students)</dd>
+        </div>
+        <div class="stat">
+            <dt>@T.S("Групп с заданиями")</dt>
+            <dd>@rows.Count(row => row.Tasks > 0)</dd>
+        </div>
+        <div class="stat">
+            <dt>@T.S("Групп с предметами")</dt>
+            <dd>@rows.Count(row => row.Sections > 0)</dd>
+        </div>
+    </dl>
+
+    <EditForm Model="createInput" FormName="groupCreate" OnValidSubmit="CreateAsync" class="surface surface-pad group-create" data-unsaved-guard>
+        <div class="group-create-row">
+            <div class="field group-create-field">
+                <label for="NewGroupName" class="form-label">@T.S("Новая группа")</label>
+                <InputText id="NewGroupName" class="form-control" @bind-Value="createInput.Name"
+                           placeholder="@(T.IsSchoolMode ? "Например, 10А" : "Например, ИВ1-27-1")"/>
+                <div class="form-text">@T.S("Название должно быть уникальным. Студентов в группу назначают в карточке пользователя.")</div>
+            </div>
+            <button type="submit" class="btn btn-primary" disabled="@isBusy">
+                <Icon Name="plus" Class="icon-sm"/> @T.S("Создать группу")
+            </button>
+        </div>
+    </EditForm>
+
+    <details class="group-bulk-panel surface surface-pad">
+        <summary>@T.S("Массовое добавление групп")</summary>
+        <div class="group-bulk-body">
+            <BulkGroupsEditor SchoolMode="@(T.IsSchoolMode)" OnCreated="LoadAsync"/>
+        </div>
+    </details>
+
+    @if (rows.Count == 0)
+    {
+        <div class="empty-state surface">
+            <Icon Name="users"/>
+            <h3>@T.S("Групп пока нет")</h3>
+            <p>@T.S("Создайте первую группу, чтобы назначать студентов, задания и видимость предметов.")</p>
+        </div>
+    }
+    else
+    {
+        <div class="surface group-panel">
+            <ul class="group-list">
+                @foreach (var row in rows)
+                {
+                    <li class="group-row" @key="row.Id">
+                        @if (editingId == row.Id)
+                        {
+                            <div class="group-edit">
+                                <label class="form-label" for="GroupRename-@row.Id">Новое название</label>
+                                <input id="GroupRename-@row.Id" class="form-control form-control-sm"
+                                       @bind="editName" @bind:event="oninput" maxlength="100"/>
+                            </div>
+                            <div class="group-actions">
+                                <button type="button" class="btn btn-primary btn-sm"
+                                        disabled="@isBusy" @onclick="() => RenameAsync(row)">
+                                    Сохранить
+                                </button>
+                                <button type="button" class="btn btn-ghost btn-sm"
+                                        disabled="@isBusy" @onclick="CancelRename">
+                                    Отмена
+                                </button>
+                            </div>
+                        }
+                        else if (pendingDeleteId == row.Id)
+                        {
+                            <div class="group-main">
+                                <strong>@row.Name</strong>
+                                <span class="group-confirm-text">@T.S("Удалить группу? Это действие нельзя отменить.")</span>
+                            </div>
+                            <div class="group-actions">
+                                <button type="button" class="btn btn-danger btn-sm"
+                                        disabled="@isBusy" @onclick="() => DeleteAsync(row)">
+                                    Удалить
+                                </button>
+                                <button type="button" class="btn btn-ghost btn-sm"
+                                        disabled="@isBusy" @onclick="CancelDelete">
+                                    Отмена
+                                </button>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="group-main">
+                                <strong>@row.Name</strong>
+                                <span class="group-meta">
+                                    <span class="chip @(row.Students > 0 ? "tone-sky" : "chip-plain")">
+                                        @T.S($"Студентов: {row.Students}")
+                                    </span>
+                                    <span class="chip @(row.Sections > 0 ? "tone-mint" : "chip-plain")">
+                                        Предметов: @row.Sections
+                                    </span>
+                                    <span class="chip @(row.Tasks > 0 ? "tone-amber" : "chip-plain")">
+                                        Заданий: @row.Tasks
+                                    </span>
+                                </span>
+                            </div>
+                            <div class="group-actions">
+                                <button type="button" class="btn btn-ghost btn-sm"
+                                        disabled="@isBusy" @onclick="() => StartRename(row)">
+                                    <Icon Name="pen" Class="icon-sm"/> Переименовать
+                                </button>
+                                <button type="button" class="btn btn-ghost btn-sm group-delete-btn"
+                                        disabled="@isBusy" @onclick="() => AskDelete(row)">
+                                    <Icon Name="trash" Class="icon-sm"/> Удалить
+                                </button>
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+}
+
+@code {
+    private GroupInput createInput = new();
+    private List<GroupRow> rows = [];
+    private bool isLoading = true;
+    private bool isBusy;
+    private int? editingId;
+    private string editName = string.Empty;
+    private int? pendingDeleteId;
+    private string? statusMessage;
+    private string? errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        isLoading = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            rows = await DbContext.Groups
+                .AsNoTracking()
+                .OrderBy(group => group.Name)
+                .Select(group => new GroupRow(
+                    group.Id,
+                    group.Name,
+                    group.Users.Count,
+                    group.SectionGroups.Count,
+                    group.TaskGroups.Count))
+                .ToListAsync();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить учебные группы");
+            errorMessage = T.S("Не удалось загрузить группы. Обновите страницу и попробуйте ещё раз.");
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (isBusy)
+        {
+            return;
+        }
+
+        statusMessage = null;
+        errorMessage = null;
+        var name = createInput.Name?.Trim() ?? string.Empty;
+        if (name.Length == 0 || name.Length > 100)
+        {
+            errorMessage = T.S(name.Length == 0 ? "Укажите название группы." : "Название группы — не длиннее 100 символов.");
+            return;
+        }
+
+        if (rows.Any(row => string.Equals(row.Name, name, StringComparison.CurrentCultureIgnoreCase)))
+        {
+            errorMessage = T.S($"Группа «{name}» уже существует.");
+            return;
+        }
+
+        isBusy = true;
+        try
+        {
+            var scope = await UserScope.GetAsync();
+            var group = new Group { Name = name };
+            DbContext.Groups.Add(group);
+            await DbContext.SaveChangesAsync();
+
+            await Audit.RecordAsync(scope, "group.created", "group", group.Id.ToString(), T.S($"Создана группа «{name}»."));
+            await LoadAsync();
+            createInput = new GroupInput();
+            statusMessage = T.S($"Группа «{name}» создана.");
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось создать группу {Name}", name);
+            errorMessage = T.S("Не удалось создать группу. Возможно, такое название уже используется.");
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private void StartRename(GroupRow row)
+    {
+        editingId = row.Id;
+        editName = row.Name;
+        pendingDeleteId = null;
+        statusMessage = null;
+        errorMessage = null;
+    }
+
+    private void CancelRename()
+    {
+        editingId = null;
+        editName = string.Empty;
+    }
+
+    private async Task RenameAsync(GroupRow row)
+    {
+        if (isBusy)
+        {
+            return;
+        }
+
+        statusMessage = null;
+        errorMessage = null;
+        var name = editName?.Trim() ?? string.Empty;
+        if (name.Length == 0 || name.Length > 100)
+        {
+            errorMessage = T.S(name.Length == 0 ? "Укажите название группы." : "Название группы — не длиннее 100 символов.");
+            return;
+        }
+
+        if (string.Equals(name, row.Name, StringComparison.Ordinal))
+        {
+            CancelRename();
+            return;
+        }
+
+        if (rows.Any(other => other.Id != row.Id
+            && string.Equals(other.Name, name, StringComparison.CurrentCultureIgnoreCase)))
+        {
+            errorMessage = T.S($"Группа «{name}» уже существует.");
+            return;
+        }
+
+        isBusy = true;
+        try
+        {
+            var group = await DbContext.Groups.FirstOrDefaultAsync(item => item.Id == row.Id);
+            if (group is null)
+            {
+                errorMessage = T.S("Группа уже удалена. Список обновлён.");
+                CancelRename();
+                await LoadAsync();
+                return;
+            }
+
+            var oldName = group.Name;
+            group.Name = name;
+            await DbContext.SaveChangesAsync();
+
+            var scope = await UserScope.GetAsync();
+            await Audit.RecordAsync(
+                scope,
+                "group.updated",
+                "group",
+                group.Id.ToString(),
+                T.S($"Группа «{oldName}» переименована в «{name}»."));
+            await LoadAsync();
+            CancelRename();
+            statusMessage = T.S($"Группа переименована в «{name}».");
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось переименовать группу {GroupId}", row.Id);
+            errorMessage = T.S("Не удалось переименовать группу. Попробуйте ещё раз.");
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private void AskDelete(GroupRow row)
+    {
+        statusMessage = null;
+        errorMessage = null;
+
+        var used = new List<string>();
+        if (row.Students > 0)
+        {
+            used.Add($"студентов: {row.Students}");
+        }
+
+        if (row.Sections > 0)
+        {
+            used.Add($"предметов: {row.Sections}");
+        }
+
+        if (row.Tasks > 0)
+        {
+            used.Add($"заданий: {row.Tasks}");
+        }
+
+        if (used.Count > 0)
+        {
+            errorMessage = T.S($"Нельзя удалить группу «{row.Name}»: в ней есть {string.Join(", ", used)}. "
+                + "Сначала переведите студентов, уберите видимость предметов и назначения заданий.");
+            return;
+        }
+
+        pendingDeleteId = row.Id;
+        editingId = null;
+    }
+
+    private void CancelDelete()
+    {
+        pendingDeleteId = null;
+    }
+
+    private async Task DeleteAsync(GroupRow row)
+    {
+        if (isBusy)
+        {
+            return;
+        }
+
+        isBusy = true;
+        statusMessage = null;
+        errorMessage = null;
+        try
+        {
+            var group = await DbContext.Groups
+                .Include(item => item.Users)
+                .Include(item => item.SectionGroups)
+                .Include(item => item.TaskGroups)
+                .FirstOrDefaultAsync(item => item.Id == row.Id);
+
+            if (group is null)
+            {
+                pendingDeleteId = null;
+                await LoadAsync();
+                return;
+            }
+
+            if (group.Users.Count > 0 || group.SectionGroups.Count > 0 || group.TaskGroups.Count > 0)
+            {
+                pendingDeleteId = null;
+                errorMessage = T.S($"Нельзя удалить группу «{row.Name}»: она уже используется.");
+                await LoadAsync();
+                return;
+            }
+
+            var name = group.Name;
+            DbContext.Groups.Remove(group);
+            await DbContext.SaveChangesAsync();
+
+            var scope = await UserScope.GetAsync();
+            await Audit.RecordAsync(scope, "group.deleted", "group", row.Id.ToString(), T.S($"Удалена группа «{name}»."));
+            pendingDeleteId = null;
+            await LoadAsync();
+            statusMessage = T.S($"Группа «{name}» удалена.");
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось удалить группу {GroupId}", row.Id);
+            errorMessage = T.S("Не удалось удалить группу. Возможно, она уже используется.");
+            pendingDeleteId = null;
+            await LoadAsync();
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private sealed class GroupInput
+    {
+        public string Name { get; set; } = string.Empty;
+    }
+
+    private sealed record GroupRow(int Id, string Name, int Students, int Sections, int Tasks);
+}

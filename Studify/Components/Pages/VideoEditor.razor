@@ -1,0 +1,544 @@
+@page "/videos/new"
+@page "/videos/{Id:int}/edit"
+@attribute [Authorize(Roles = ApplicationRoles.Teacher + "," + ApplicationRoles.Administrator)]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using System.ComponentModel.DataAnnotations
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using Studify.Data
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject NavigationManager NavigationManager
+@inject UploadedFileStorage Storage
+@inject SystemSettingsService Settings
+@inject UserScopeService ScopeService
+@inject AuditLogService Audit
+@inject ILogger<VideoEditor> Logger
+@inject TerminologyService T
+
+<PageTitle>@(Id is null ? "Новый видеоролик" : "Изменение видеоролика") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Управление</span>
+        <h1 class="page-title">@(Id is null ? "Новый видеоролик" : "Изменение видеоролика")</h1>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="videos">
+            <span class="icon-back"><Icon Name="arrow-right" Class="icon-sm"/></span> К видеороликам
+        </a>
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем видеоролик"/>
+}
+else if (notFound)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Видеоролик не найден</h3>
+        <p>Возможно, его удалили. Вернитесь к списку и выберите другой.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="videos">К видеороликам</a>
+    </div>
+}
+else if (accessDenied)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="lock"/>
+        <h3>Видеоролик недоступен</h3>
+        <p>@T.S("Преподаватель может изменять только свои видеоролики.")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="videos">К видеороликам</a>
+    </div>
+}
+else if (sections.Count == 0)
+{
+    <div class="empty-state surface">
+        <Icon Name="grid"/>
+        <h3>Сначала создайте предмет</h3>
+        <p>Видеоролик привязывается к предмету — без него сохранить ролик нельзя.</p>
+        <a class="btn btn-primary btn-sm mt-3" href="sections/new">Создать предмет</a>
+    </div>
+}
+else
+{
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-danger mb-3" role="alert">@errorMessage</div>
+    }
+
+    <div class="video-form">
+        <EditForm Model="Input" method="post" enctype="multipart/form-data" Enhance="false"
+                  OnSubmit="HandleSubmit" FormName="videoEditor" class="surface surface-pad" data-unsaved-guard>
+            <DataAnnotationsValidator/>
+            <ValidationSummary class="text-danger" role="alert"/>
+
+            <div class="field">
+                <label class="form-label" for="VideoSection">Предмет</label>
+                <InputSelect id="VideoSection" class="form-select" @bind-Value="Input.SectionId">
+                    <option value="0">Выберите предмет</option>
+                    @foreach (var section in sections)
+                    {
+                        <option value="@section.Id">@section.Title</option>
+                    }
+                </InputSelect>
+                <ValidationMessage For="() => Input.SectionId"/>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="VideoPost">Тема</label>
+                <InputSelect id="VideoPost" class="form-select" @bind-Value="Input.PostId">
+                    <option value="0">Без привязки к теме</option>
+                    @foreach (var post in posts)
+                    {
+                        <option value="@post.Id">«@post.Title» — @post.SectionTitle</option>
+                    }
+                </InputSelect>
+                <div class="form-text">
+                    Необязательно. Привязанный ролик показывается на странице темы; предмет должен совпадать.
+                </div>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="VideoTitle">Заголовок</label>
+                <InputText id="VideoTitle" class="form-control" @bind-Value="Input.Title" maxlength="200"
+                           placeholder="Например, «Разбор практической работы №3»"/>
+                <ValidationMessage For="() => Input.Title"/>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="VideoDescription">Описание</label>
+                <InputTextArea id="VideoDescription" class="form-control" rows="5" maxlength="4000"
+                               @bind-Value="Input.Description"
+                               placeholder="О чём ролик, что понадобится, на какие моменты обратить внимание"/>
+                <div class="form-text">Переносы строк сохраняются. Можно оставить пустым.</div>
+                <ValidationMessage For="() => Input.Description"/>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="VideoFile">
+                    @(video is null ? "Видеофайл" : "Заменить файл")
+                </label>
+
+                @if (video is not null)
+                {
+                    <div class="video-current-file">
+                        <Icon Name="video" Class="icon-sm"/>
+                        <span>
+                            <strong>@video.FileName</strong>
+                            <small>@VideoFormat.Size(video.SizeBytes) · загружен @video.UploadedAt.ToLocalTime().ToString("d MMMM yyyy", Ru)</small>
+                        </span>
+                    </div>
+                }
+
+                <input type="file" id="VideoFile" name="VideoFile" class="form-control form-file"
+                       accept=".mp4,.webm,.m4v,.ogv" aria-describedby="video-file-hint"
+                       data-max-bytes="@MaxVideoBytes"
+                       data-max-label="@MaxVideoLabel"/>
+                <div class="form-text" id="video-file-hint">
+                    MP4, WebM, M4V или OGV, до @MaxVideoLabel.
+                    @(video is null ? "Файл обязателен." : "Оставьте пустым, чтобы сохранить текущий файл.")
+                    <span class="file-selection" data-file-hint-for="VideoFile"></span>
+                </div>
+                <div class="file-preview" data-file-preview-for="VideoFile" hidden></div>
+                @if (!string.IsNullOrEmpty(fileError))
+                {
+                    <div class="text-danger" role="alert">@fileError</div>
+                }
+            </div>
+
+            <div class="section-form-actions">
+                <button type="submit" name="command" value="save" class="btn btn-primary" disabled="@isSaving">
+                    @(isSaving ? "Сохраняем…" : Id is null ? "Добавить видеоролик" : "Сохранить")
+                </button>
+                <a class="btn btn-ghost" href="videos">Отмена</a>
+
+                @if (video is not null)
+                {
+                    @if (pendingDelete)
+                    {
+                        <span class="video-delete-confirm">
+                            <span>Удалить видеоролик?</span>
+                            <button type="submit" name="command" value="delete" class="btn btn-danger btn-sm"
+                                    disabled="@isSaving">
+                                Удалить
+                            </button>
+                            <a class="btn btn-ghost btn-sm" href="videos/@video.Id/edit">Отмена</a>
+                        </span>
+                    }
+                    else
+                    {
+                        <a class="btn btn-ghost btn-sm video-delete" href="videos/@video.Id/edit?delete=1">
+                            <Icon Name="trash" Class="icon-sm"/> Удалить видеоролик
+                        </a>
+                    }
+                }
+            </div>
+        </EditForm>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter]
+    public int? Id { get; set; }
+
+    [SupplyParameterFromForm]
+    private VideoInput Input { get; set; } = default!;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [SupplyParameterFromQuery(Name = "delete")]
+    public int? DeleteQuery { get; set; }
+
+    private Video? video;
+    private List<Section> sections = [];
+    private List<PostOption> posts = [];
+    private UserScope scope = UserScope.Anonymous;
+    private bool isLoading = true;
+    private bool notFound;
+    private bool accessDenied;
+    private bool isSaving;
+    private bool pendingDelete;
+    private SystemSetting limits = new();
+    private string? errorMessage;
+    private string? fileError;
+
+    private long MaxVideoBytes => SystemSetting.MegabytesToBytes(limits.MaxVideoSizeMb);
+    private string MaxVideoLabel => SystemSetting.FormatMegabytes(limits.MaxVideoSizeMb);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var hasBoundInput = Input is not null;
+        Input ??= new VideoInput();
+
+        limits = await Settings.GetAsync();
+        scope = await ScopeService.GetAsync();
+
+        if (string.IsNullOrEmpty(scope.UserId) || !scope.IsStaff)
+        {
+            accessDenied = true;
+            isLoading = false;
+            return;
+        }
+
+        if (Id is int id)
+        {
+            video = await DbContext.Videos.FirstOrDefaultAsync(item => item.Id == id);
+            if (video is null)
+            {
+                notFound = true;
+                isLoading = false;
+                return;
+            }
+
+            if (!scope.CanManageVideo(video))
+            {
+                accessDenied = true;
+                isLoading = false;
+                return;
+            }
+        }
+
+        var sectionQuery = DbContext.Sections.AsNoTracking();
+        if (!scope.IsAdmin)
+        {
+            var ownerId = scope.UserId;
+            sectionQuery = sectionQuery.Where(section => section.OwnerId == ownerId);
+        }
+
+        sections = await sectionQuery
+            .OrderBy(section => section.SortOrder)
+            .ThenBy(section => section.Id)
+            .ToListAsync();
+
+        var postsQuery = DbContext.Posts.AsNoTracking();
+        if (!scope.IsAdmin)
+        {
+            var ownerId = scope.UserId;
+            postsQuery = postsQuery.Where(post => post.Section!.OwnerId == ownerId);
+        }
+
+        posts = await postsQuery
+            .OrderBy(post => post.Section!.SortOrder)
+            .ThenBy(post => post.Title)
+            .Select(post => new PostOption(post.Id, post.Title, post.SectionId, post.Section!.Title))
+            .ToListAsync();
+
+        if (Id is int && video is not null)
+        {
+            if (!hasBoundInput)
+            {
+                Input = new VideoInput
+                {
+                    SectionId = video.SectionId,
+                    PostId = video.PostId ?? 0,
+                    Title = video.Title,
+                    Description = video.Description
+                };
+            }
+
+            pendingDelete = DeleteQuery is > 0;
+        }
+        else if (!hasBoundInput)
+        {
+            Input = new VideoInput
+            {
+                SectionId = sections.FirstOrDefault()?.Id ?? 0
+            };
+        }
+
+        isLoading = false;
+    }
+
+    private async Task HandleSubmit(EditContext context)
+    {
+        var command = HttpContext?.Request.Form["command"].ToString() ?? string.Empty;
+
+        if (string.Equals(command, "delete", StringComparison.Ordinal))
+        {
+            await DeleteAsync();
+            return;
+        }
+
+        await SaveAsync(context);
+    }
+
+    private async Task SaveAsync(EditContext context)
+    {
+        errorMessage = null;
+        fileError = null;
+
+        if (string.IsNullOrEmpty(scope.UserId) || !scope.IsStaff)
+        {
+            errorMessage = "Недостаточно прав для сохранения видеоролика.";
+            return;
+        }
+
+        if (video is not null && !scope.CanManageVideo(video))
+        {
+            errorMessage = T.S("Преподаватель может изменять только свои видеоролики.");
+            return;
+        }
+
+        if (!context.Validate())
+        {
+            return;
+        }
+
+        if (!sections.Any(section => section.Id == Input.SectionId))
+        {
+            errorMessage = "Выберите предмет из списка.";
+            return;
+        }
+
+        if (Input.PostId > 0)
+        {
+            var selectedPost = posts.FirstOrDefault(post => post.Id == Input.PostId);
+            if (selectedPost is null)
+            {
+                errorMessage = "Выберите тему из списка.";
+                return;
+            }
+
+            if (selectedPost.SectionId != Input.SectionId)
+            {
+                errorMessage = "Тема относится к другому предмету. Выберите предмет темы или другую привязку.";
+                return;
+            }
+        }
+
+        var file = UploadedFile;
+        if (file is not null)
+        {
+            var validation = ValidateFile(file);
+            if (validation is not null)
+            {
+                fileError = validation;
+                return;
+            }
+        }
+        else if (video is null)
+        {
+            fileError = "Выберите видеофайл.";
+            return;
+        }
+
+        isSaving = true;
+        StoredFile? stored = null;
+
+        try
+        {
+            if (file is not null)
+            {
+                stored = await Storage.SaveVideoAsync(file);
+            }
+
+            if (video is null)
+            {
+                video = new Video
+                {
+                    SectionId = Input.SectionId,
+                    PostId = Input.PostId > 0 ? Input.PostId : null,
+                    Title = Input.Title.Trim(),
+                    Description = Input.Description?.Trim() ?? "",
+                    FileName = stored!.FileName,
+                    StoredName = stored.StoredName,
+                    ContentType = UploadedFileStorage.ResolveVideoContentType(stored.FileName),
+                    SizeBytes = stored.SizeBytes,
+                    UploadedAt = DateTimeOffset.UtcNow,
+                    AuthorId = scope.UserId
+                };
+
+                DbContext.Videos.Add(video);
+                await DbContext.SaveChangesAsync();
+
+                await Audit.RecordAsync(
+                    scope,
+                    "video.created",
+                    "video",
+                    video.Id.ToString(),
+                    $"Добавлен видеоролик «{video.Title}»; предмет #{video.SectionId}.");
+
+                NavigationManager.NavigateTo($"videos/{video.Id}?saved=created", forceLoad: true);
+                return;
+            }
+
+            var previousStoredName = video.StoredName;
+
+            video.SectionId = Input.SectionId;
+            video.PostId = Input.PostId > 0 ? Input.PostId : null;
+            video.Title = Input.Title.Trim();
+            video.Description = Input.Description?.Trim() ?? "";
+
+            if (stored is not null)
+            {
+                video.FileName = stored.FileName;
+                video.StoredName = stored.StoredName;
+                video.ContentType = UploadedFileStorage.ResolveVideoContentType(stored.FileName);
+                video.SizeBytes = stored.SizeBytes;
+            }
+
+            await DbContext.SaveChangesAsync();
+
+            await Audit.RecordAsync(
+                scope,
+                "video.updated",
+                "video",
+                video.Id.ToString(),
+                $"Изменён видеоролик «{video.Title}»; предмет #{video.SectionId}; файл заменён: {(stored is not null ? "да" : "нет")}.");
+
+            if (stored is not null)
+            {
+                Storage.DeleteVideo(previousStoredName);
+            }
+
+            NavigationManager.NavigateTo($"videos/{video.Id}?saved=updated", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось сохранить видеоролик {VideoId}", video?.Id);
+
+            if (stored is not null)
+            {
+                Storage.DeleteVideo(stored.StoredName);
+            }
+
+            errorMessage = "Не удалось сохранить видеоролик. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (isSaving || video is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(scope.UserId) || !scope.CanManageVideo(video))
+        {
+            errorMessage = T.S("Преподаватель может удалять только свои видеоролики.");
+            pendingDelete = false;
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            var storedName = video.StoredName;
+            var deletedVideoId = video.Id;
+            var deletedVideoTitle = video.Title;
+
+            DbContext.Videos.Remove(video);
+            await DbContext.SaveChangesAsync();
+            Storage.DeleteVideo(storedName);
+
+            await Audit.RecordAsync(
+                scope,
+                "video.deleted",
+                "video",
+                deletedVideoId.ToString(),
+                $"Удалён видеоролик «{deletedVideoTitle}».");
+
+            NavigationManager.NavigateTo("videos?saved=deleted", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось удалить видеоролик {VideoId}", video.Id);
+            errorMessage = "Не удалось удалить видеоролик. Попробуйте ещё раз.";
+            pendingDelete = false;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private IFormFile? UploadedFile =>
+        HttpContext is not null && HttpContext.Request.HasFormContentType
+            ? HttpContext.Request.Form.Files.GetFile("VideoFile") is { Length: > 0 } file ? file : null
+            : null;
+
+    private string? ValidateFile(IFormFile file)
+    {
+        if (file.Length > MaxVideoBytes)
+        {
+            return $"Файл «{file.FileName}» больше {MaxVideoLabel}.";
+        }
+
+        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+        if (!UploadedFileStorage.AllowedVideoExtensions.Contains(extension))
+        {
+            return $"Формат «{extension}» не поддерживается. Подходят MP4, WebM, M4V и OGV.";
+        }
+
+        return null;
+    }
+
+    private sealed record PostOption(int Id, string Title, int SectionId, string SectionTitle);
+
+    private sealed class VideoInput
+    {
+        [Range(1, int.MaxValue, ErrorMessage = "Выберите предмет.")]
+        public int SectionId { get; set; }
+
+        public int PostId { get; set; }
+
+        [Required(ErrorMessage = "Укажите заголовок видеоролика.")]
+        [StringLength(200, ErrorMessage = "Заголовок — не длиннее 200 символов.")]
+        public string Title { get; set; } = "";
+
+        [StringLength(4000, ErrorMessage = "Описание — не длиннее 4000 символов.")]
+        public string? Description { get; set; }
+    }
+}

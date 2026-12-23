@@ -1,0 +1,1474 @@
+@page "/cabinet"
+@attribute [Authorize]
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserScopeService UserScope
+@inject StudentJournalService Journal
+@inject SystemInfoService SystemInfo
+@inject SystemSettingsService Settings
+@inject UserManager<ApplicationUser> UserManager
+@inject ILogger<Cabinet> Logger
+@inject TerminologyService T
+
+<PageTitle>Личный кабинет — Studify</PageTitle>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем личный кабинет"/>
+}
+else if (loadFailed || string.IsNullOrEmpty(scope.UserId))
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Не удалось загрузить кабинет</h3>
+        <p>Сервер не ответил. Обновите страницу и попробуйте ещё раз.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="cabinet">Повторить</a>
+    </div>
+}
+else if (scope.IsAdmin)
+{
+    <section class="cabinet-hero surface">
+        <div class="cabinet-hero-main">
+            <span class="eyebrow"><span class="eyebrow-dot"></span>Администрирование · @todayLabel</span>
+            <h1 class="page-title">@DisplayName</h1>
+            @if (!string.IsNullOrWhiteSpace(email))
+            {
+                <p class="cabinet-hero-mail">@email</p>
+            }
+            <p class="cabinet-hero-lead">Техническое состояние приложения, хранилища и быстрые переходы к разделам управления.</p>
+            <div class="cabinet-hero-chips">
+                @foreach (var role in roles)
+                {
+                    <span class="chip @RoleTone(role)">@T.S(role)</span>
+                }
+            </div>
+            <div class="cabinet-hero-actions">
+                <a class="btn btn-primary" href="users">
+                    <Icon Name="users" Class="icon-sm"/> Пользователи
+                </a>
+                <a class="btn btn-ghost" href="settings">
+                    <Icon Name="settings" Class="icon-sm"/> Настройки
+                </a>
+                <a class="btn btn-ghost" href="Account/Manage">
+                    <Icon Name="user" Class="icon-sm"/> Профиль и пароль
+                </a>
+            </div>
+        </div>
+        <div class="cabinet-hero-card">
+            <span class="cabinet-hero-card-label">Состояние системы</span>
+            <strong class="cabinet-hero-card-value">@(systemInfo is { } heroInfo ? $"v{heroInfo.AppVersion}" : "—")</strong>
+            @if (systemInfo is { } statusInfo)
+            {
+                <p>@(statusInfo.DatabaseAvailable ? "База данных доступна, приложение работает." : "База данных недоступна — проверьте подключение.")</p>
+                <span class="chip @(statusInfo.DatabaseAvailable ? "tone-mint" : "tone-rose")">
+                    <span class="dot"></span>@(statusInfo.DatabaseAvailable ? "База данных в норме" : "Нет связи с БД")
+                </span>
+            }
+            else
+            {
+                <p>Технические сведения временно недоступны.</p>
+            }
+            <a class="btn btn-ghost btn-sm" href="settings">
+                <Icon Name="settings" Class="icon-sm"/> Открыть настройки
+            </a>
+        </div>
+    </section>
+
+    @if (systemInfo is { } info)
+    {
+        <div class="cabinet-sys-grid">
+            <article class="cabinet-sys-card surface">
+                <div class="cabinet-sys-head">
+                    <span class="cabinet-sys-icon"><Icon Name="database"/></span>
+                    <div>
+                        <span class="side-label">Диск</span>
+                        <strong>@info.DiskUsedPercent% занято</strong>
+                    </div>
+                </div>
+                <div class="cabinet-sys-bar" role="progressbar" aria-valuenow="@info.DiskUsedPercent" aria-valuemin="0" aria-valuemax="100" aria-label="Занято на диске">
+                    <span style="width: @info.DiskUsedPercent%"></span>
+                </div>
+                <dl class="cabinet-sys-facts">
+                    <div><dt>Занято</dt><dd>@SizeLabel(info.DiskUsedBytes)</dd></div>
+                    <div><dt>Свободно</dt><dd>@SizeLabel(info.DiskFreeBytes)</dd></div>
+                    <div><dt>Всего</dt><dd>@SizeLabel(info.DiskTotalBytes)</dd></div>
+                </dl>
+            </article>
+
+            <article class="cabinet-sys-card surface">
+                <div class="cabinet-sys-head">
+                    <span class="cabinet-sys-icon"><Icon Name="cpu"/></span>
+                    <div>
+                        <span class="side-label">Память</span>
+                        <strong>@info.MemoryLoadPercent% занято</strong>
+                    </div>
+                </div>
+                <div class="cabinet-sys-bar" role="progressbar" aria-valuenow="@info.MemoryLoadPercent" aria-valuemin="0" aria-valuemax="100" aria-label="Занято памяти">
+                    <span style="width: @info.MemoryLoadPercent%"></span>
+                </div>
+                <dl class="cabinet-sys-facts">
+                    <div><dt>Процесс</dt><dd>@SizeLabel(info.WorkingSetBytes)</dd></div>
+                    <div><dt>Управляемая</dt><dd>@SizeLabel(info.ManagedMemoryBytes)</dd></div>
+                    <div><dt>В системе</dt><dd>@SizeLabel(info.MemoryTotalBytes)</dd></div>
+                </dl>
+            </article>
+
+            <article class="cabinet-sys-card surface">
+                <div class="cabinet-sys-head">
+                    <span class="cabinet-sys-icon @(info.DatabaseAvailable ? "is-ok" : "is-bad")"><Icon Name="network"/></span>
+                    <div>
+                        <span class="side-label">База данных</span>
+                        <strong>@(info.DatabaseAvailable ? "Подключение есть" : "Нет подключения")</strong>
+                    </div>
+                </div>
+                <div class="cabinet-sys-status-line">
+                    <span class="chip @(info.DatabaseAvailable ? "tone-mint" : "tone-rose")">
+                        <span class="dot"></span>@(info.DatabaseAvailable ? "доступна" : "недоступна")
+                    </span>
+                </div>
+                <dl class="cabinet-sys-facts">
+                    <div><dt>СУБД</dt><dd>PostgreSQL</dd></div>
+                    <div>
+                        <dt>Отклик</dt>
+                        <dd>@(info.DatabaseLatencyMs is { } latency ? $"{latency.ToString("0.#", Ru)} мс" : "—")</dd>
+                    </div>
+                    <div><dt>Проверка</dt><dd>@(info.DatabaseAvailable ? "успешна" : "ошибка")</dd></div>
+                </dl>
+            </article>
+
+            <article class="cabinet-sys-card surface">
+                <div class="cabinet-sys-head">
+                    <span class="cabinet-sys-icon"><Icon Name="monitor"/></span>
+                    <div>
+                        <span class="side-label">Приложение</span>
+                        <strong>v@(info.AppVersion)</strong>
+                    </div>
+                </div>
+                <div class="cabinet-sys-status-line">
+                    <span class="chip tone-brand"><span class="dot"></span>.NET @info.NetVersion</span>
+                </div>
+                <dl class="cabinet-sys-facts">
+                    <div><dt>Аптайм</dt><dd>@FormatUptime(info.Uptime)</dd></div>
+                    <div><dt>Архитектура</dt><dd>@info.Architecture</dd></div>
+                    <div class="is-wide"><dt>ОС</dt><dd>@info.OsDescription</dd></div>
+                </dl>
+            </article>
+        </div>
+
+        <div class="cabinet-columns">
+            <section class="surface surface-pad">
+                <div class="section-head">
+                    <h2>Хранилища файлов</h2>
+                    <span class="side-label">App_Data</span>
+                </div>
+                <p class="cabinet-hint cabinet-path" title="@info.AppDataPath">@info.AppDataPath</p>
+
+                <div class="cabinet-table-scroll">
+                    <table class="cabinet-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Каталог</th>
+                                <th scope="col">Файлов</th>
+                                <th scope="col">Размер</th>
+                                <th scope="col">Состояние</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var folder in info.Folders)
+                            {
+                                <tr>
+                                    <td>@folder.Title</td>
+                                    <td class="cabinet-num">@folder.FileCount</td>
+                                    <td class="cabinet-num">@SizeLabel(folder.SizeBytes)</td>
+                                    <td>
+                                        @if (folder.Available)
+                                        {
+                                            <span class="chip tone-mint"><span class="dot"></span>доступен</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="chip tone-slate"><span class="dot"></span>не найден</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <p class="cabinet-hint">Файлы хранятся вне wwwroot и выдаются только через проверяемые endpoints.</p>
+            </section>
+
+            <section class="surface surface-pad">
+                <div class="section-head">
+                    <h2>Лимиты загрузок</h2>
+                    <a href="settings">Изменить <Icon Name="arrow-right" Class="icon-sm"/></a>
+                </div>
+                <ul class="cabinet-limits">
+                    <li>
+                        <span>Файл задания или сдачи</span>
+                        <strong>@SystemSetting.UploadLabel(limits.MaxUploadSizeMb)</strong>
+                    </li>
+                    <li>
+                        <span>Файлов в одном задании</span>
+                        <strong>до @limits.MaxTaskFiles</strong>
+                    </li>
+                    <li>
+                        <span>Суммарно вложения задания</span>
+                        <strong>@SystemSetting.FormatMegabytes(limits.MaxTaskFilesTotalMb)</strong>
+                    </li>
+                    <li>
+                        <span>Видеоролик</span>
+                        <strong>@SystemSetting.FormatMegabytes(limits.MaxVideoSizeMb)</strong>
+                    </li>
+                    <li>
+                        <span>Изображение шага теории</span>
+                        <strong>@SystemSetting.FormatMegabytes(limits.MaxPostImageSizeMb)</strong>
+                    </li>
+                    <li>
+                        <span>Изображений на шаг</span>
+                        <strong>до @limits.MaxPostImagesPerStep</strong>
+                    </li>
+                </ul>
+                <a class="btn btn-ghost btn-sm cabinet-wide-btn" href="settings">
+                    <Icon Name="settings" Class="icon-sm"/> Открыть настройки
+                </a>
+            </section>
+        </div>
+    }
+    else
+    {
+        <div class="empty-state surface is-alert">
+            <Icon Name="alert"/>
+            <h3>Технические сведения недоступны</h3>
+            <p>Не удалось прочитать состояние диска, памяти и базы данных. Обновите страницу позже.</p>
+            <a class="btn btn-ghost btn-sm mt-3" href="cabinet">Повторить</a>
+        </div>
+    }
+
+    <section class="surface surface-pad">
+        <div class="section-head">
+            <h2>Разделы управления</h2>
+            <span class="side-label">Полный доступ</span>
+        </div>
+        <div class="cabinet-link-grid">
+            @foreach (var link in AdminLinks)
+            {
+                <a class="cabinet-link-card" href="@link.Href">
+                    <span class="cabinet-link-icon"><Icon Name="@link.Icon" Class="icon-sm"/></span>
+                    <span class="cabinet-link-text">
+                        <strong>@T.S(link.Title)</strong>
+                        <small>@T.S(link.Hint)</small>
+                    </span>
+                </a>
+            }
+        </div>
+    </section>
+}
+else if (scope.IsTeacher)
+{
+    <section class="cabinet-hero surface">
+        <div class="cabinet-hero-main">
+            <span class="eyebrow"><span class="eyebrow-dot"></span>Преподавание · @todayLabel</span>
+            <h1 class="page-title">@DisplayName</h1>
+            @if (!string.IsNullOrWhiteSpace(email))
+            {
+                <p class="cabinet-hero-mail">@email</p>
+            }
+            <p class="cabinet-hero-lead">
+                @T.S($"Предметов: {subjects.Count} · тем: {ownPostsCount} · заданий: {tasks.Count} · студентов: {studentsCount}.")
+            </p>
+            <div class="cabinet-hero-chips">
+                @foreach (var role in roles)
+                {
+                    <span class="chip @RoleTone(role)">@T.S(role)</span>
+                }
+            </div>
+            <div class="cabinet-hero-actions">
+                <a class="btn btn-primary" href="review">
+                    <Icon Name="check" Class="icon-sm"/> Проверка работ
+                </a>
+                <a class="btn btn-ghost" href="performance">
+                    <Icon Name="chart" Class="icon-sm"/> Успеваемость
+                </a>
+                <a class="btn btn-ghost" href="sections">
+                    <Icon Name="grid" Class="icon-sm"/> Мои предметы
+                </a>
+                <a class="btn btn-ghost" href="Account/Manage">
+                    <Icon Name="user" Class="icon-sm"/> Профиль
+                </a>
+            </div>
+        </div>
+        <div class="cabinet-hero-card">
+            <span class="cabinet-hero-card-label">Очередь проверки</span>
+            <strong class="cabinet-hero-card-value">@pendingCount</strong>
+            <p>
+                @if (pendingCount > 0)
+                {
+                    <span>@PendingLead</span>
+                }
+                else
+                {
+                    <span>Работ на проверке сейчас нет.</span>
+                }
+            </p>
+            <a class="btn btn-ghost btn-sm" href="review">
+                Перейти к проверке <Icon Name="arrow-right" Class="icon-sm"/>
+            </a>
+        </div>
+    </section>
+
+    <dl class="stat-grid cabinet-kpi">
+        <div class="stat">
+            <dt>На проверке</dt>
+            <dd>@pendingCount</dd>
+        </div>
+        <div class="stat">
+            <dt>Проверено за 30 дней</dt>
+            <dd>@reviewedLast30Count</dd>
+        </div>
+        <div class="stat">
+            <dt>Средний балл</dt>
+            <dd>
+                @if (teacherAverage is { } average)
+                {
+                    @GradeMath.PercentValue(average)
+                    <small>%</small>
+                    <span class="stat-note">@GradeMath.ScoreLabel(average)</span>
+                }
+                else
+                {
+                    <span>—</span>
+                }
+            </dd>
+        </div>
+        <div class="stat">
+            <dt>@T.S("Студентов")</dt>
+            <dd>@studentsCount</dd>
+        </div>
+    </dl>
+
+    <div class="cabinet-columns">
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>Последние сдачи</h2>
+                <a href="review">Вся очередь <Icon Name="arrow-right" Class="icon-sm"/></a>
+            </div>
+
+            @if (recentSubmissions.Count == 0)
+            {
+                <div class="empty-state cabinet-compact-empty">
+                    <Icon Name="upload"/>
+                    <h3>Сдач пока нет</h3>
+                    <p>@T.S("Как только студенты отправят работы по вашим заданиям, последние сдачи появятся здесь.")</p>
+                </div>
+            }
+            else
+            {
+                <div class="cabinet-sub-list">
+                    @foreach (var row in recentSubmissions)
+                    {
+                        <article class="cabinet-sub-row">
+                            <span class="avatar avatar-sm">@Initial(row.StudentName)</span>
+                            <div class="cabinet-sub-main">
+                                <div class="cabinet-sub-head">
+                                    <strong>@row.TaskTitle</strong>
+                                    <span class="chip @(row.Kind == CourseTaskKind.PracticalWork ? "tone-brand" : "chip-plain")">@KindLabel(row.Kind)</span>
+                                    @if (row.IsAfterRevision)
+                                    {
+                                        <span class="chip tone-brand"><span class="dot"></span>После доработки</span>
+                                    }
+                                </div>
+                                <small>@row.StudentName · @row.GroupName · @SubmittedShort(row.SubmittedAt)</small>
+                            </div>
+                            <div class="cabinet-sub-side">
+                                <span class="chip @StatusTone(row.Status)">
+                                    <span class="dot"></span>@StatusLabel(row.Status)
+                                </span>
+                                <a class="btn btn-ghost btn-sm" href="review/@row.Id">
+                                    @(row.Status == SubmissionStatus.Submitted ? "Проверить" : "Открыть")
+                                </a>
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+
+        <div class="cabinet-side-col">
+            <section class="surface surface-pad">
+                <div class="section-head">
+                    <h2>Распределение оценок</h2>
+                    <span class="side-label">@latestAttemptsCount работ</span>
+                </div>
+
+                @if (latestAttemptsCount == 0)
+                {
+                    <div class="empty-state cabinet-compact-empty">
+                        <Icon Name="chart"/>
+                        <h3>Проверять пока нечего</h3>
+                        <p>Распределение появится после первых сдач по вашим заданиям.</p>
+                    </div>
+                }
+                else
+                {
+                    <ul class="cabinet-bars">
+                        @foreach (var bar in distribution)
+                        {
+                            <li class="cabinet-bar">
+                                <div class="cabinet-bar-head">
+                                    <span>@bar.Label</span>
+                                    <strong>@bar.Count · @bar.Percent%</strong>
+                                </div>
+                                <div class="cabinet-bar-track"
+                                     role="progressbar"
+                                     aria-valuenow="@bar.Percent"
+                                     aria-valuemin="0"
+                                     aria-valuemax="100"
+                                     aria-label="@bar.Label">
+                                    <span class="cabinet-bar-fill @bar.Tone" style="width: @bar.Percent%"></span>
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                    <p class="cabinet-hint">@T.S("Считается по последним попыткам студентов в ваших заданиях. «Без оценки» — работы ещё не проверены.")</p>
+                }
+            </section>
+
+            <section class="surface surface-pad">
+                <div class="section-head">
+                    <h2>Требуют внимания</h2>
+                </div>
+
+                @if (attention.Count == 0)
+                {
+                    <div class="empty-state cabinet-compact-empty">
+                        <Icon Name="check"/>
+                        <h3>Всё под контролем</h3>
+                        <p>@T.S("Нет работ на доработке, заданий без групп и тем без заданий.")</p>
+                    </div>
+                }
+                else
+                {
+                    <ul class="cabinet-attention">
+                        @foreach (var row in attention)
+                        {
+                            <li class="cabinet-attention-row">
+                                <span class="cabinet-attention-icon @row.Tone"><Icon Name="@row.Icon" Class="icon-sm"/></span>
+                                <div class="cabinet-attention-text">
+                                    <strong>@T.S(row.Title)</strong>
+                                    <small>@T.S(row.Hint)</small>
+                                </div>
+                                <a class="cabinet-attention-link" href="@row.Href">Открыть</a>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+        </div>
+    </div>
+
+    <section class="surface surface-pad">
+        <div class="section-head">
+            <h2>Мои предметы</h2>
+            <span class="section-head-links">
+                <a href="sections">Управление <Icon Name="arrow-right" Class="icon-sm"/></a>
+                <a href="sections/new">Новый предмет</a>
+            </span>
+        </div>
+
+        @if (subjects.Count == 0)
+        {
+            <div class="empty-state cabinet-compact-empty">
+                <Icon Name="grid"/>
+                <h3>Предметов пока нет</h3>
+                <p>@T.S("Создайте предмет, назначьте видимость по группам и добавьте темы с теорией и заданиями.")</p>
+                <a class="btn btn-primary btn-sm mt-3" href="sections/new">Создать предмет</a>
+            </div>
+        }
+        else
+        {
+            <ul class="cabinet-subject-list">
+                @foreach (var subject in subjects)
+                {
+                    <li>
+                        <a class="cabinet-subject-row" href="posts?section=@subject.Id">
+                            <span class="cabinet-row-icon"><Icon Name="@SectionIcons.Resolve(subject.Icon)" Class="icon-sm"/></span>
+                            <span class="cabinet-row-text">
+                                <strong>@subject.Title</strong>
+                                <small>Тем: @subject.TopicCount · видео: @subject.VideoCount</small>
+                            </span>
+                            <span class="chip @(subject.VisibleToAllGroups ? "tone-mint" : "tone-amber")">
+                                <span class="dot"></span>@T.S(subject.VisibleToAllGroups ? "Все группы" : $"Групп: {subject.GroupCount}")
+                            </span>
+                            <Icon Name="arrow-right" Class="icon-sm cabinet-row-arrow"/>
+                        </a>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+
+    <section class="surface surface-pad">
+        <div class="section-head">
+            <h2>Средний балл по предметам</h2>
+            <a href="performance">Успеваемость <Icon Name="arrow-right" Class="icon-sm"/></a>
+        </div>
+
+        @if (subjectStats.Count == 0)
+        {
+            <div class="empty-state cabinet-compact-empty">
+                <Icon Name="chart"/>
+                <h3>Заданий пока нет</h3>
+                <p>@T.S("Создайте задание или практическую работу и назначьте её группам — статистика появится после первых сдач.")</p>
+                <a class="btn btn-primary btn-sm mt-3" href="tasks/new">Создать задание</a>
+            </div>
+        }
+        else
+        {
+            <div class="cabinet-stats-grid">
+                @foreach (var stat in subjectStats)
+                {
+                    <article class="cabinet-stat-card">
+                        <div class="cabinet-stat-head">
+                            <strong>@stat.Title</strong>
+                            @if (stat.Average is { } statAverage)
+                            {
+                                <span class="chip @GradeMath.Tone(statAverage)">@GradeMath.PercentLabel(statAverage) · @GradeMath.ScoreLabel(statAverage)</span>
+                            }
+                            else
+                            {
+                                <span class="chip tone-slate">Нет оценок</span>
+                            }
+                        </div>
+                        <small>Заданий: @stat.TasksCount · сдано @stat.Submitted из @stat.Expected · проверено @stat.Reviewed</small>
+                        <div class="cabinet-progress-bar" role="progressbar" aria-valuenow="@GradeMath.PercentInt(stat.Average)" aria-valuemin="0" aria-valuemax="100" aria-label="Средний балл по предмету @stat.Title">
+                            <span style="width: @GradeMath.PercentWidth(stat.Average)"></span>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+}
+else
+{
+    <section class="cabinet-hero surface">
+        <div class="cabinet-hero-main">
+            <span class="eyebrow"><span class="eyebrow-dot"></span>Личный кабинет · @todayLabel</span>
+            <h1 class="page-title">@DisplayName</h1>
+            @if (!string.IsNullOrWhiteSpace(email))
+            {
+                <p class="cabinet-hero-mail">@email</p>
+            }
+            <p class="cabinet-hero-lead">@StudentHeroLead</p>
+            <div class="cabinet-hero-chips">
+                @foreach (var role in roles)
+                {
+                    <span class="chip @RoleTone(role)">@T.S(role)</span>
+                }
+                @if (!string.IsNullOrWhiteSpace(scope.GroupName))
+                {
+                    <span class="chip chip-plain">@T.S("Группа") @scope.GroupName</span>
+                }
+                else
+                {
+                    <span class="chip tone-amber"><span class="dot"></span>@T.S("Группа не назначена")</span>
+                }
+            </div>
+            <div class="cabinet-hero-actions">
+                <a class="btn btn-primary" href="tasks">
+                    Мои задания <Icon Name="arrow-right" Class="icon-sm"/>
+                </a>
+                <a class="btn btn-ghost" href="Account/Manage">
+                    <Icon Name="user" Class="icon-sm"/> Настройки профиля
+                </a>
+                <a class="btn btn-ghost" href="Account/Manage/ChangePassword">
+                    <Icon Name="lock" Class="icon-sm"/> Сменить пароль
+                </a>
+            </div>
+        </div>
+        <div class="cabinet-hero-card">
+            @if (NextDeadline is { } next && next.Deadline is { } deadlineValue)
+            {
+                <span class="cabinet-hero-card-label">Ближайший дедлайн</span>
+                <strong class="cabinet-hero-card-title">@next.TaskTitle</strong>
+                <p>@DeadlineShort(deadlineValue) · @RemainingLabel(deadlineValue)</p>
+                <div class="cabinet-hero-card-chips">
+                    <span class="chip @(next.Kind == CourseTaskKind.PracticalWork ? "tone-brand" : "chip-plain")">@KindLabel(next.Kind)</span>
+                    @if (next.Status == SubmissionStatus.NeedsRevision)
+                    {
+                        <span class="chip tone-rose"><span class="dot"></span>На доработке</span>
+                    }
+                </div>
+                <a class="btn btn-soft btn-sm" href="tasks/@next.TaskId/submit">
+                    @(next.Status is null ? "Перейти к заданию" : "Отправить повторно") <Icon Name="arrow-right" Class="icon-sm"/>
+                </a>
+            }
+            else if (scope.GroupId is null)
+            {
+                <span class="cabinet-hero-card-label">@T.S("Учебная группа")</span>
+                <strong class="cabinet-hero-card-title">@T.S("Группа не назначена")</strong>
+                <p>@T.S("Задания привязаны к учебной группе. Попросите администратора указать её в вашем профиле.")</p>
+                <a class="btn btn-ghost btn-sm" href="tasks">Открыть задания</a>
+            }
+            else
+            {
+                <span class="cabinet-hero-card-label">Дедлайны</span>
+                <strong class="cabinet-hero-card-title">Ближайших дедлайнов нет</strong>
+                <p>Открытые задания без срочного срока — в разделе «Задания».</p>
+                <a class="btn btn-ghost btn-sm" href="tasks">Перейти к заданиям <Icon Name="arrow-right" Class="icon-sm"/></a>
+            }
+        </div>
+    </section>
+
+    @if (scope.GroupId is null)
+    {
+        <div class="alert alert-warning cabinet-alert" role="status">
+            @T.S("Группа не назначена — задания появятся после того, как администратор укажет вашу группу. Материалы доступных предметов уже открыты.")
+        </div>
+    }
+
+    <dl class="stat-grid cabinet-kpi">
+        <div class="stat">
+            <dt>К выполнению</dt>
+            <dd>@journal.Available <small>из @journal.Total</small></dd>
+        </div>
+        <div class="stat">
+            <dt>На проверке</dt>
+            <dd>@journal.Pending</dd>
+        </div>
+        <div class="stat">
+            <dt>Проверено</dt>
+            <dd>@journal.Reviewed</dd>
+        </div>
+        <div class="stat">
+            <dt>Средний балл</dt>
+            <dd>
+                @if (journal.Average is { } average)
+                {
+                    @GradeMath.PercentValue(average)
+                    <small>%</small>
+                    <span class="stat-note">@GradeMath.ScoreLabel(average)</span>
+                }
+                else
+                {
+                    <span>—</span>
+                }
+            </dd>
+        </div>
+    </dl>
+
+    <section class="surface surface-pad cabinet-progress">
+        <div class="cabinet-panel-head">
+            <div>
+                <span class="side-label">Прогресс по заданиям</span>
+                <h2>Сдано @journal.Submitted из @journal.Total</h2>
+            </div>
+            <span class="chip tone-brand">@journal.SubmittedPercent%</span>
+        </div>
+
+        <div class="cabinet-stack" role="img" aria-label="Сдано @journal.Submitted из @journal.Total, проверено @journal.Reviewed, на проверке @journal.Pending, на доработке @journal.Revision, не сдано @journal.NotSubmitted">
+            @if (journal.Total > 0)
+            {
+                <span class="cabinet-stack-seg is-reviewed" style="width: @PercentWidth(journal.Reviewed, journal.Total)"></span>
+                <span class="cabinet-stack-seg is-pending" style="width: @PercentWidth(journal.Pending, journal.Total)"></span>
+                <span class="cabinet-stack-seg is-revision" style="width: @PercentWidth(journal.Revision, journal.Total)"></span>
+            }
+        </div>
+
+        <ul class="cabinet-stack-legend">
+            <li><span class="cabinet-dot is-reviewed"></span>Проверено <strong>@journal.Reviewed</strong></li>
+            <li><span class="cabinet-dot is-pending"></span>На проверке <strong>@journal.Pending</strong></li>
+            <li><span class="cabinet-dot is-revision"></span>На доработке <strong>@journal.Revision</strong></li>
+            <li><span class="cabinet-dot is-empty"></span>Не сдано <strong>@journal.NotSubmitted</strong></li>
+        </ul>
+    </section>
+
+    @if (journal.Subjects.Count > 0)
+    {
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>Статистика по предметам</h2>
+                <a href="posts">Все предметы <Icon Name="arrow-right" Class="icon-sm"/></a>
+            </div>
+            <div class="cabinet-subjects">
+                @foreach (var subject in journal.Subjects)
+                {
+                    var href = subject.SubjectId is int subjectId ? $"posts?section={subjectId}" : "tasks";
+                    <a class="cabinet-subject-card" href="@href">
+                        <span class="cabinet-row-icon"><Icon Name="@SectionIcons.Resolve(subject.Icon)" Class="icon-sm"/></span>
+                        <span class="cabinet-row-text">
+                            <strong>@subject.Title</strong>
+                            <small>Сдано @subject.Submitted из @subject.Total · проверено @subject.Reviewed</small>
+                        </span>
+                        @if (subject.Average is { } subjectAverage)
+                        {
+                            <span class="chip @GradeMath.Tone(subjectAverage)">@GradeMath.PercentLabel(subjectAverage) · @GradeMath.ScoreLabel(subjectAverage)</span>
+                        }
+                        else
+                        {
+                            <span class="chip tone-slate">Нет оценок</span>
+                        }
+                        <span class="cabinet-progress-bar cabinet-subject-bar" aria-hidden="true">
+                            <span style="width: @GradeMath.PercentWidth(subject.Average)"></span>
+                        </span>
+                    </a>
+                }
+            </div>
+        </section>
+    }
+
+    <section class="surface surface-pad">
+        <div class="section-head">
+            <h2>Электронный журнал</h2>
+            <div class="page-actions">
+                <a class="btn btn-ghost btn-sm" href="cabinet/journal.csv">
+                    <Icon Name="download" Class="icon-sm"/> Скачать CSV
+                </a>
+                <a href="tasks">Все задания <Icon Name="arrow-right" Class="icon-sm"/></a>
+            </div>
+        </div>
+        <StudentJournal Data="journal"
+                        EmptyTitle="@(scope.GroupId is null ? T.S("Группа не назначена") : "Журнал пока пуст")"
+                        EmptyText="@(scope.GroupId is null
+                            ? T.S("Как только администратор укажет вашу группу, здесь появятся задания и оценки.")
+                            : T.S("Задания появятся, когда преподаватель назначит их вашей группе."))"/>
+    </section>
+
+    <div class="cabinet-columns">
+        <section class="surface surface-pad">
+            <div class="cabinet-panel-head">
+                <div>
+                    <span class="side-label">Попытки и результаты</span>
+                    <h2>История сдач</h2>
+                </div>
+                <span class="chip chip-plain">@history.Count</span>
+            </div>
+
+            @if (history.Count == 0)
+            {
+                <div class="empty-state cabinet-compact-empty">
+                    <Icon Name="upload"/>
+                    <h3>Сданных работ пока нет</h3>
+                    <p>Откройте задание, прикрепите файл — отправленная работа и результат проверки появятся здесь.</p>
+                    <a class="btn btn-primary btn-sm mt-3" href="tasks">Перейти к заданиям</a>
+                </div>
+            }
+            else
+            {
+                <div class="cabinet-history-scroll">
+                    @foreach (var row in history)
+                    {
+                        <article class="cabinet-history-item">
+                            <div class="cabinet-history-head">
+                                <div class="cabinet-history-title">
+                                    <div class="cabinet-sub-head">
+                                        <strong>@row.TaskTitle</strong>
+                                        <span class="chip @(row.Kind == CourseTaskKind.PracticalWork ? "tone-brand" : "chip-plain")">@KindLabel(row.Kind)</span>
+                                        @if (row.IsAfterRevision)
+                                        {
+                                            <span class="chip tone-brand"><span class="dot"></span>После доработки</span>
+                                        }
+                                    </div>
+                                    <span class="submission-date">Отправлено @SubmittedDate(row.SubmittedAt)</span>
+                                </div>
+                                <span class="chip @StatusTone(row.Status)">
+                                    <span class="dot"></span>@StatusLabel(row.Status)
+                                </span>
+                            </div>
+
+                            <div class="cabinet-history-files">
+                                <a class="file-chip" href="tasks/@row.TaskId/submissions/@row.Id/file"
+                                   title="Скачать «@row.FileName»">
+                                    <Icon Name="paperclip" Class="icon-sm"/>
+                                    <span class="file-name">@row.FileName</span>
+                                    <span class="file-size">@SizeLabel(row.SizeBytes)</span>
+                                </a>
+                                @if (row.Score is int score)
+                                {
+                                    <span class="chip tone-brand">
+                                        Оценка @score из @row.MaxScore · @GradeMath.TaskPercentLabel(score, row.MaxScore)
+                                    </span>
+                                }
+                            </div>
+
+                            @if (!string.IsNullOrWhiteSpace(row.Comment))
+                            {
+                                <div class="submission-feedback">
+                                    <span class="submission-feedback-label">@T.S("Комментарий студента")</span>
+                                    <p>@row.Comment</p>
+                                </div>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(row.Feedback))
+                            {
+                                <div class="submission-feedback">
+                                    <span class="submission-feedback-label">@T.S("Комментарий преподавателя")</span>
+                                    <p>@row.Feedback</p>
+                                </div>
+                            }
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+
+        <div class="cabinet-side-col">
+            <section class="surface surface-pad">
+                <div class="section-head">
+                    <h2>Ближайшие дедлайны</h2>
+                    <a href="tasks">Все задания <Icon Name="arrow-right" Class="icon-sm"/></a>
+                </div>
+
+                @if (UpcomingDeadlines.Count == 0)
+                {
+                    <div class="empty-state cabinet-compact-empty">
+                        <Icon Name="check"/>
+                        <h3>Ближайших дедлайнов нет</h3>
+                        <p>Открытых заданий с будущим сроком сдачи нет.</p>
+                    </div>
+                }
+                else
+                {
+                    <ul class="cabinet-deadlines">
+                        @foreach (var entry in UpcomingDeadlines)
+                        {
+                            var deadlineLocal = entry.Deadline!.Value.ToLocalTime();
+                            <li class="cabinet-deadline">
+                                <span class="cabinet-deadline-date">
+                                    <strong>@deadlineLocal.ToString("d MMM", Ru)</strong>
+                                    <small>@deadlineLocal.ToString("HH:mm", Ru)</small>
+                                </span>
+                                <div class="cabinet-deadline-main">
+                                    <strong>@entry.TaskTitle</strong>
+                                    <small>@KindLabel(entry.Kind) · @RemainingLabel(entry.Deadline!.Value) · до @entry.MaxScore баллов</small>
+                                </div>
+                                <a class="btn btn-ghost btn-sm" href="tasks/@entry.TaskId/submit">
+                                    @(entry.CanSubmit ? (entry.Status is null ? "Открыть" : "Повторно") : "Открыть")
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+
+            <section class="surface surface-pad">
+                <span class="side-label">Статусы сдачи</span>
+                <ul class="legend-list">
+                    <li class="legend-item">
+                        <span class="dot tone-slate"></span>
+                        <span class="legend-text">
+                            <strong>Не сдано</strong>
+                            <small>работа ещё не отправлена</small>
+                        </span>
+                    </li>
+                    <li class="legend-item">
+                        <span class="dot tone-amber"></span>
+                        <span class="legend-text">
+                            <strong>На проверке</strong>
+                            <small>@T.S("файл отправлен, ждёт преподавателя")</small>
+                        </span>
+                    </li>
+                    <li class="legend-item">
+                        <span class="dot tone-mint"></span>
+                        <span class="legend-text">
+                            <strong>Проверено</strong>
+                            <small>оценка и комментарий уже готовы</small>
+                        </span>
+                    </li>
+                    <li class="legend-item">
+                        <span class="dot tone-rose"></span>
+                        <span class="legend-text">
+                            <strong>На доработке</strong>
+                            <small>исправьте работу и отправьте заново</small>
+                        </span>
+                    </li>
+                </ul>
+            </section>
+        </div>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    private UserScope scope = Studify.Services.UserScope.Anonymous;
+    private string? email;
+    private List<string> roles = [];
+    private bool isLoading = true;
+    private bool loadFailed;
+
+    private string todayLabel = "";
+    private string DisplayName => string.IsNullOrWhiteSpace(scope.DisplayName) ? "Пользователь" : scope.DisplayName;
+
+    private string PendingLead => pendingCount > 0
+        ? $"{Plural(pendingCount, "работа ждёт", "работы ждут", "работ ждут")} проверки."
+        : string.Empty;
+
+    // Студент
+    private StudentJournalData journal = StudentJournalData.Empty;
+    private List<StudentAttemptRow> history = [];
+
+    // Преподаватель
+    private List<TeacherSubjectRow> subjects = [];
+    private List<TeacherTaskRow> tasks = [];
+    private List<TeacherAttemptRow> recentSubmissions = [];
+    private List<DistributionRow> distribution = [];
+    private List<AttentionRow> attention = [];
+    private List<TeacherSubjectStats> subjectStats = [];
+    private GradeAverage? teacherAverage;
+    private int pendingCount;
+    private int reviewedLast30Count;
+    private int studentsCount;
+    private int ownPostsCount;
+    private int latestAttemptsCount;
+
+    // Администратор
+    private SystemInfo? systemInfo;
+    private SystemSetting limits = new();
+
+    private string StudentHeroLead
+    {
+        get
+        {
+            if (scope.GroupId is null)
+            {
+                return T.S("Группа не назначена: задания появятся после того, как администратор укажет вашу группу.");
+            }
+
+            if (journal.Total == 0)
+            {
+                return T.S("Заданий для вашей группы пока нет. Материалы доступных предметов уже открыты.");
+            }
+
+            if (NextDeadline is { } next && next.Deadline is { } deadline)
+            {
+                return $"Ближайший дедлайн: {next.TaskTitle} — до {DeadlineShort(deadline)}.";
+            }
+
+            return journal.Available > 0
+                ? "Открытые задания без дедлайна ждут выполнения."
+                : "Сейчас нет заданий, которые нужно выполнить.";
+        }
+    }
+
+    private JournalEntry? NextDeadline => journal.Entries
+        .Where(entry => entry.IsOpen
+            && entry.Deadline is { } deadline
+            && deadline > DateTimeOffset.UtcNow
+            && entry.Status != SubmissionStatus.Reviewed)
+        .OrderBy(entry => entry.Deadline)
+        .FirstOrDefault();
+
+    private List<JournalEntry> UpcomingDeadlines => journal.Entries
+        .Where(entry => entry.IsOpen
+            && entry.Deadline is { } deadline
+            && deadline > DateTimeOffset.UtcNow
+            && entry.Status != SubmissionStatus.Reviewed)
+        .OrderBy(entry => entry.Deadline)
+        .Take(5)
+        .ToList();
+
+    private static List<LinkItem> AdminLinks =>
+    [
+        new("Пользователи", "Роли, группы и удаление", "users", "users"),
+        new("Группы", "Учебные группы и состав", "groups", "users"),
+        new("Настройки", "Лимиты загрузок", "settings", "settings"),
+        new("Предметы", "Владельцы и видимость", "sections", "grid"),
+        new("Задания", "Группы и дедлайны", "tasks/manage", "tasks"),
+        new("Видеоролики", "Загрузка и замена", "videos", "video"),
+        new("Проверка работ", "Очередь и оценки", "review", "check"),
+        new("Успеваемость", "Сводка по студентам", "performance", "chart"),
+        new("Журнал действий", "Аудит изменений", "audit", "shield"),
+        new("Импорт и экспорт", "Перенос данных ZIP", "transfer", "upload")
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            todayLabel = DateTimeOffset.Now.ToString("dddd, d MMMM yyyy", Ru);
+            scope = await UserScope.GetAsync();
+
+            if (string.IsNullOrEmpty(scope.UserId))
+            {
+                loadFailed = true;
+                return;
+            }
+
+            roles = [];
+            if (scope.IsAdmin)
+            {
+                roles.Add(ApplicationRoles.Administrator);
+            }
+
+            if (scope.IsTeacher)
+            {
+                roles.Add(ApplicationRoles.Teacher);
+            }
+
+            if (scope.IsStudent)
+            {
+                roles.Add(ApplicationRoles.Student);
+            }
+
+            email = await DbContext.Users
+                .AsNoTracking()
+                .Where(user => user.Id == scope.UserId)
+                .Select(user => user.Email)
+                .FirstOrDefaultAsync();
+
+            if (scope.IsAdmin)
+            {
+                systemInfo = await SystemInfo.GetAsync();
+                limits = await Settings.GetAsync();
+            }
+            else if (scope.IsTeacher)
+            {
+                await LoadTeacherAsync();
+            }
+            else
+            {
+                await LoadStudentAsync();
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить личный кабинет");
+            loadFailed = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task LoadStudentAsync()
+    {
+        journal = await Journal.LoadAsync(scope.UserId!, scope.GroupId);
+
+        history = await DbContext.TaskSubmissions
+            .AsNoTracking()
+            .Where(submission => submission.StudentId == scope.UserId)
+            .OrderByDescending(submission => submission.SubmittedAt)
+            .ThenByDescending(submission => submission.Id)
+            .Select(submission => new StudentAttemptRow(
+                submission.Id,
+                submission.TaskId,
+                submission.CourseTask!.Title,
+                submission.CourseTask.Kind,
+                submission.CourseTask.MaxScore,
+                submission.FileName,
+                submission.SizeBytes,
+                submission.Comment,
+                submission.SubmittedAt,
+                submission.IsAfterRevision,
+                submission.Status,
+                submission.Score,
+                submission.Feedback))
+            .ToListAsync();
+    }
+
+    private async Task LoadTeacherAsync()
+    {
+        var teacherId = scope.UserId!;
+
+        subjects = await DbContext.Sections
+            .AsNoTracking()
+            .Where(section => section.OwnerId == teacherId)
+            .OrderBy(section => section.SortOrder)
+            .ThenBy(section => section.Id)
+            .Select(section => new TeacherSubjectRow(
+                section.Id,
+                section.Title,
+                section.Icon,
+                section.VisibleToAllGroups,
+                section.GroupVisibility.Count,
+                section.Posts.Count(post => post.AuthorId == teacherId),
+                section.Videos.Count(video => video.AuthorId == teacherId)))
+            .ToListAsync();
+
+        ownPostsCount = await DbContext.Posts
+            .AsNoTracking()
+            .CountAsync(post => post.AuthorId == teacherId);
+
+        var taskRows = await DbContext.CourseTasks
+            .AsNoTracking()
+            .Where(task => task.TeacherId == teacherId)
+            .OrderBy(task => task.Title)
+            .ThenBy(task => task.Id)
+            .Select(task => new
+            {
+                task.Id,
+                task.Title,
+                task.Kind,
+                task.MaxScore,
+                SubjectId = task.Post != null ? task.Post.SectionId : (int?)null,
+                SubjectTitle = task.Post != null ? task.Post.Section!.Title : null,
+                task.TaskGroups.Count,
+                GroupIds = task.TaskGroups.Select(link => link.GroupId).ToList()
+            })
+            .ToListAsync();
+
+        tasks = taskRows
+            .Select(row => new TeacherTaskRow(
+                row.Id,
+                row.Title,
+                row.Kind,
+                row.MaxScore,
+                row.SubjectId,
+                row.SubjectTitle,
+                row.Count,
+                row.GroupIds))
+            .ToList();
+
+        var attempts = await DbContext.TaskSubmissions
+            .AsNoTracking()
+            .Where(submission => submission.CourseTask!.TeacherId == teacherId)
+            .OrderByDescending(submission => submission.SubmittedAt)
+            .ThenByDescending(submission => submission.Id)
+            .Select(submission => new TeacherAttemptRow(
+                submission.Id,
+                submission.TaskId,
+                submission.CourseTask!.Title,
+                submission.CourseTask.Kind,
+                submission.CourseTask.MaxScore,
+                submission.CourseTask.Post != null ? submission.CourseTask.Post.SectionId : (int?)null,
+                submission.CourseTask.Post != null ? submission.CourseTask.Post.Section!.Title : null,
+                submission.StudentId,
+                submission.Student != null ? submission.Student.FullName : T.S("Студент"),
+                submission.Student != null && submission.Student.Group != null
+                    ? submission.Student.Group.Name
+                    : T.S("Без группы"),
+                submission.Status,
+                submission.Score,
+                submission.IsAfterRevision,
+                submission.SubmittedAt,
+                submission.ReviewedAt))
+            .ToListAsync();
+
+        recentSubmissions = attempts.Take(5).ToList();
+
+        // Первая строка в группе «задание + студент» — последняя попытка.
+        var latest = attempts
+            .GroupBy(row => (row.TaskId, row.StudentId))
+            .Select(group => group.First())
+            .ToList();
+
+        latestAttemptsCount = latest.Count;
+        pendingCount = latest.Count(row => row.Status == SubmissionStatus.Submitted);
+
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-30);
+        reviewedLast30Count = latest.Count(row => row.Status == SubmissionStatus.Reviewed
+            && row.ReviewedAt is { } reviewedAt
+            && reviewedAt >= cutoff);
+
+        var graded = latest
+            .Where(row => row.Status == SubmissionStatus.Reviewed && row.Score is not null && row.MaxScore > 0)
+            .ToList();
+
+        teacherAverage = GradeMath.Average(graded.Select(row => (row.Score!.Value, row.MaxScore)));
+
+        var high = graded.Count(row => row.Score!.Value * 100 >= 75 * row.MaxScore);
+        var mid = graded.Count(row => row.Score!.Value * 100 >= 50 * row.MaxScore && row.Score!.Value * 100 < 75 * row.MaxScore);
+        var low = graded.Count(row => row.Score!.Value * 100 < 50 * row.MaxScore);
+        var withoutScore = latest.Count - graded.Count;
+
+        distribution =
+        [
+            new("75% и выше", high, PercentOf(high, latestAttemptsCount), "tone-mint"),
+            new("50–74%", mid, PercentOf(mid, latestAttemptsCount), "tone-amber"),
+            new("Ниже 50%", low, PercentOf(low, latestAttemptsCount), "tone-rose"),
+            new("Без оценки", withoutScore, PercentOf(withoutScore, latestAttemptsCount), "tone-slate")
+        ];
+
+        var groupIds = tasks.SelectMany(task => task.GroupIds).Distinct().ToList();
+        var groupStudentCounts = new Dictionary<int, int>();
+        if (groupIds.Count > 0)
+        {
+            var students = await UserManager.GetUsersInRoleAsync(ApplicationRoles.Student);
+            groupStudentCounts = students
+                .Where(student => student.GroupId is int groupId && groupIds.Contains(groupId))
+                .GroupBy(student => student.GroupId!.Value)
+                .ToDictionary(group => group.Key, group => group.Count());
+        }
+
+        studentsCount = groupStudentCounts.Values.Sum();
+
+        subjectStats = tasks
+            .GroupBy(task => (task.SubjectId, task.SubjectTitle))
+            .Select(group =>
+            {
+                var taskIds = group.Select(task => task.Id).ToHashSet();
+                var groupAttempts = latest.Where(row => taskIds.Contains(row.TaskId)).ToList();
+                var average = GradeMath.Average(groupAttempts
+                    .Where(row => row.Status == SubmissionStatus.Reviewed && row.Score is not null)
+                    .Select(row => (row.Score!.Value, row.MaxScore)));
+                var expected = group.Sum(task => task.GroupIds.Sum(id => groupStudentCounts.GetValueOrDefault(id)));
+                var submitted = groupAttempts.Count;
+
+                return new TeacherSubjectStats(
+                    group.Key.SubjectId,
+                    group.Key.SubjectTitle ?? "Без предмета",
+                    group.Count(),
+                    expected,
+                    submitted,
+                    groupAttempts.Count(row => row.Status == SubmissionStatus.Reviewed),
+                    average);
+            })
+            .OrderByDescending(stat => stat.TasksCount)
+            .ThenBy(stat => stat.Title, StringComparer.CurrentCulture)
+            .ToList();
+
+        attention = [];
+
+        var revisionCount = latest.Count(row => row.Status == SubmissionStatus.NeedsRevision);
+        if (revisionCount > 0)
+        {
+            attention.Add(new AttentionRow(
+                "Работы на доработке",
+                $"{revisionCount} — ждут повторной отправки студентами",
+                "review?filter=revision",
+                "pen",
+                "tone-rose"));
+        }
+
+        var tasksWithoutGroups = tasks.Count(task => task.GroupCount == 0);
+        if (tasksWithoutGroups > 0)
+        {
+            attention.Add(new AttentionRow(
+                "Задания без групп",
+                $"{tasksWithoutGroups} — не назначены ни одной группе",
+                "tasks/manage",
+                "tasks",
+                "tone-amber"));
+        }
+
+        var postsWithoutTasks = await DbContext.Posts
+            .AsNoTracking()
+            .CountAsync(post => post.AuthorId == teacherId && !post.Tasks.Any());
+        if (postsWithoutTasks > 0)
+        {
+            attention.Add(new AttentionRow(
+                "Темы без заданий",
+                $"{postsWithoutTasks} — в темах нет заданий или практических работ",
+                "sections",
+                "post",
+                "tone-amber"));
+        }
+    }
+
+    private static string KindLabel(CourseTaskKind kind) =>
+        kind == CourseTaskKind.PracticalWork ? "Практическая работа" : "Задание";
+
+    private static string StatusLabel(SubmissionStatus status) => status switch
+    {
+        SubmissionStatus.Submitted => "На проверке",
+        SubmissionStatus.Reviewed => "Проверено",
+        SubmissionStatus.NeedsRevision => "На доработке",
+        _ => "Не сдано"
+    };
+
+    private static string StatusTone(SubmissionStatus status) => status switch
+    {
+        SubmissionStatus.Submitted => "tone-amber",
+        SubmissionStatus.Reviewed => "tone-mint",
+        SubmissionStatus.NeedsRevision => "tone-rose",
+        _ => "tone-slate"
+    };
+
+    private static string RoleTone(string role) => role switch
+    {
+        ApplicationRoles.Administrator => "tone-brand",
+        ApplicationRoles.Teacher => "tone-sky",
+        ApplicationRoles.Student => "tone-mint",
+        _ => "tone-slate"
+    };
+
+    private static string PercentWidth(int count, int total)
+    {
+        if (total <= 0)
+        {
+            return "0%";
+        }
+
+        var value = Math.Clamp(count * 100.0 / total, 0, 100);
+        return $"{value.ToString("0.##", CultureInfo.InvariantCulture)}%";
+    }
+
+    private static int PercentOf(int count, int total)
+    {
+        if (total <= 0)
+        {
+            return 0;
+        }
+
+        var value = Math.Clamp(count * 100.0 / total, 0, 100);
+        return (int)Math.Round(value, MidpointRounding.AwayFromZero);
+    }
+
+    private static string SubmittedShort(DateTimeOffset value) =>
+        value.ToLocalTime().ToString("d MMM, HH:mm", Ru);
+
+    private static string SubmittedDate(DateTimeOffset value) =>
+        value.ToLocalTime().ToString("d MMMM yyyy, HH:mm", Ru);
+
+    private static string DeadlineShort(DateTimeOffset value) =>
+        value.ToLocalTime().ToString("d MMMM, HH:mm", Ru);
+
+    private static string RemainingLabel(DateTimeOffset deadline)
+    {
+        var now = DateTimeOffset.Now;
+        if (deadline <= now)
+        {
+            return "срок вышел";
+        }
+
+        var days = (deadline.ToLocalTime().Date - now.Date).Days;
+        return days switch
+        {
+            <= 0 => "сегодня",
+            _ => $"через {Plural(days, "день", "дня", "дней")}"
+        };
+    }
+
+    private static string Plural(int count, string one, string few, string many)
+    {
+        var lastTwo = count % 100;
+        if (lastTwo is >= 11 and <= 14)
+        {
+            return $"{count} {many}";
+        }
+
+        return (count % 10) switch
+        {
+            1 => $"{count} {one}",
+            2 or 3 or 4 => $"{count} {few}",
+            _ => $"{count} {many}"
+        };
+    }
+
+    private static string Initial(string? name)
+    {
+        var source = string.IsNullOrWhiteSpace(name) ? "?" : name.Trim();
+        return char.ToUpperInvariant(source[0]).ToString();
+    }
+
+    private static string FormatUptime(TimeSpan uptime)
+    {
+        if (uptime < TimeSpan.FromMinutes(1))
+        {
+            return "меньше минуты";
+        }
+
+        var parts = new List<string>();
+        if (uptime.Days > 0)
+        {
+            parts.Add($"{uptime.Days} д");
+        }
+
+        if (uptime.Hours > 0)
+        {
+            parts.Add($"{uptime.Hours} ч");
+        }
+
+        if (uptime.Minutes > 0)
+        {
+            parts.Add($"{uptime.Minutes} мин");
+        }
+
+        return string.Join(" ", parts);
+    }
+
+    private static string SizeLabel(long bytes)
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} Б";
+        }
+
+        if (bytes < 1024 * 1024)
+        {
+            return $"{(bytes / 1024.0).ToString("0.#", Ru)} КБ";
+        }
+
+        if (bytes < 1024L * 1024 * 1024)
+        {
+            return $"{(bytes / (1024.0 * 1024.0)).ToString("0.#", Ru)} МБ";
+        }
+
+        return $"{(bytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.#", Ru)} ГБ";
+    }
+
+    private sealed record StudentAttemptRow(
+        int Id,
+        int TaskId,
+        string TaskTitle,
+        CourseTaskKind Kind,
+        int MaxScore,
+        string FileName,
+        long SizeBytes,
+        string? Comment,
+        DateTimeOffset SubmittedAt,
+        bool IsAfterRevision,
+        SubmissionStatus Status,
+        int? Score,
+        string? Feedback);
+
+    private sealed record TeacherSubjectRow(
+        int Id,
+        string Title,
+        string? Icon,
+        bool VisibleToAllGroups,
+        int GroupCount,
+        int TopicCount,
+        int VideoCount);
+
+    private sealed record TeacherTaskRow(
+        int Id,
+        string Title,
+        CourseTaskKind Kind,
+        int MaxScore,
+        int? SubjectId,
+        string? SubjectTitle,
+        int GroupCount,
+        List<int> GroupIds);
+
+    private sealed record TeacherAttemptRow(
+        int Id,
+        int TaskId,
+        string TaskTitle,
+        CourseTaskKind Kind,
+        int MaxScore,
+        int? SubjectId,
+        string? SubjectTitle,
+        string StudentId,
+        string StudentName,
+        string GroupName,
+        SubmissionStatus Status,
+        int? Score,
+        bool IsAfterRevision,
+        DateTimeOffset SubmittedAt,
+        DateTimeOffset? ReviewedAt);
+
+    private sealed record DistributionRow(string Label, int Count, int Percent, string Tone);
+
+    private sealed record AttentionRow(string Title, string Hint, string Href, string Icon, string Tone);
+
+    private sealed record TeacherSubjectStats(
+        int? SubjectId,
+        string Title,
+        int TasksCount,
+        int Expected,
+        int Submitted,
+        int Reviewed,
+        GradeAverage? Average);
+
+    private sealed record LinkItem(string Title, string Hint, string Href, string Icon);
+}

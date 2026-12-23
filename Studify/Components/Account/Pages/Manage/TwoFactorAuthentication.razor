@@ -1,0 +1,106 @@
+@page "/Account/Manage/TwoFactorAuthentication"
+
+@using Microsoft.AspNetCore.Http.Features
+@using Microsoft.AspNetCore.Identity
+@using Studify.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Двухфакторная аутентификация (2FA)</PageTitle>
+
+<StatusMessage/>
+<h3>Двухфакторная аутентификация (2FA)</h3>
+@if (canTrack)
+{
+    if (is2faEnabled)
+    {
+        if (recoveryCodesLeft == 0)
+        {
+            <div class="alert alert-danger">
+                <strong>У вас не осталось кодов восстановления.</strong>
+                <p>Чтобы войти с помощью кода восстановления, <a href="Account/Manage/GenerateRecoveryCodes">создайте новые коды</a>.</p>
+            </div>
+        }
+        else if (recoveryCodesLeft == 1)
+        {
+            <div class="alert alert-danger">
+                <strong>У вас остался 1 код восстановления.</strong>
+                <p>Вы можете <a href="Account/Manage/GenerateRecoveryCodes">создать новые коды восстановления</a>.</p>
+            </div>
+        }
+        else if (recoveryCodesLeft <= 3)
+        {
+            <div class="alert alert-warning">
+                <strong>Осталось кодов восстановления: @recoveryCodesLeft.</strong>
+                <p>Рекомендуем <a href="Account/Manage/GenerateRecoveryCodes">создать новые коды восстановления</a>.</p>
+            </div>
+        }
+
+        if (isMachineRemembered)
+        {
+            <form style="display: inline-block" @formname="forget-browser" @onsubmit="OnSubmitForgetBrowserAsync" method="post">
+                <AntiforgeryToken/>
+                <button type="submit" class="btn btn-ghost">Не запоминать этот браузер</button>
+            </form>
+        }
+
+        <a href="Account/Manage/Disable2fa" class="btn btn-ghost">Отключить 2FA</a>
+        <a href="Account/Manage/GenerateRecoveryCodes" class="btn btn-ghost">Сбросить коды восстановления</a>
+    }
+
+    <h4>Приложение-аутентификатор</h4>
+    @if (!hasAuthenticator)
+    {
+        <a href="Account/Manage/EnableAuthenticator" class="btn btn-primary">Добавить приложение-аутентификатор</a>
+    }
+    else
+    {
+        <a href="Account/Manage/EnableAuthenticator" class="btn btn-primary">Настроить приложение-аутентификатор</a>
+        <a href="Account/Manage/ResetAuthenticator" class="btn btn-ghost">Сбросить приложение-аутентификатор</a>
+    }
+}
+else
+{
+    <div class="alert alert-danger">
+        <strong>Политика конфиденциальности и использования файлов cookie не принята.</strong>
+        <p>Чтобы включить двухфакторную аутентификацию, необходимо принять политику.</p>
+    </div>
+}
+
+@code {
+    private bool canTrack;
+    private bool hasAuthenticator;
+    private int recoveryCodesLeft;
+    private bool is2faEnabled;
+    private bool isMachineRemembered;
+
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        canTrack = HttpContext.Features.Get<ITrackingConsentFeature>()?.CanTrack ?? true;
+        hasAuthenticator = await UserManager.GetAuthenticatorKeyAsync(user) is not null;
+        is2faEnabled = await UserManager.GetTwoFactorEnabledAsync(user);
+        isMachineRemembered = await SignInManager.IsTwoFactorClientRememberedAsync(user);
+        recoveryCodesLeft = await UserManager.CountRecoveryCodesAsync(user);
+    }
+
+    private async Task OnSubmitForgetBrowserAsync()
+    {
+        await SignInManager.ForgetTwoFactorClientAsync();
+
+        RedirectManager.RedirectToCurrentPageWithStatus(
+            "Браузер больше не запоминается. При следующем входе в нём потребуется ввести код 2FA.",
+            HttpContext);
+    }
+
+}

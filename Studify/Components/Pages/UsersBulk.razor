@@ -1,0 +1,38 @@
+@page "/users/bulk"
+@attribute [Authorize(Policy = ApplicationPolicies.AdminOnly)]
+@rendermode InteractiveServer
+
+@using Microsoft.AspNetCore.Authorization
+
+@inject TerminologyService T
+
+<PageTitle>@T.S("Массовое добавление пользователей") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Администрирование</span>
+        <h1 class="page-title">@T.S("Массовое добавление пользователей")</h1>
+        <p class="page-lead">
+            @T.S("Создайте несколько преподавателей или студентов списком: ФИО; Email; пароль. Пустые пароли будут сгенерированы.")
+        </p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="users">
+            <Icon Name="users" Class="icon-sm"/> К пользователям
+        </a>
+    </div>
+</section>
+
+<section class="surface surface-pad mb-3">
+    <div class="section-head">
+        <h2>@T.S("Преподаватели")</h2>
+    </div>
+    <BulkTeachersEditor/>
+</section>
+
+<section class="surface surface-pad">
+    <div class="section-head">
+        <h2>@T.S("Студенты")</h2>
+    </div>
+    <BulkStudentsEditor/>
+</section>

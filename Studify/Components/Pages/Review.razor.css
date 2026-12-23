@@ -1,0 +1,118 @@
+.review-filters {
+    display: grid;
+    grid-template-columns: minmax(180px, 1.4fr) repeat(3, minmax(0, 1fr)) auto;
+    gap: 12px;
+    align-items: end;
+    margin-bottom: 14px;
+}
+
+.review-filter-field {
+    min-width: 0;
+}
+
+.review-filter-field .form-label {
+    margin-bottom: 4px;
+    font-size: 12px;
+    color: var(--ink-500);
+}
+
+.review-filter-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.review-card {
+    align-items: start;
+}
+
+.review-title-wrap {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    min-width: 0;
+}
+
+.review-title-wrap h2 {
+    overflow-wrap: anywhere;
+}
+
+.review-kind {
+    font-size: 10.5px;
+    padding: 1px 8px;
+    white-space: normal;
+}
+
+.review-student {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    margin-top: 8px;
+    min-width: 0;
+    font-size: 13.5px;
+    color: var(--ink-700);
+}
+
+.review-student strong {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.review-score {
+    margin-top: 12px;
+}
+
+.review-feedback {
+    margin-top: 8px;
+}
+
+.review-queue {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0 0 10px;
+    font-size: 30px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-900);
+}
+
+.review-queue span {
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: 0;
+    color: var(--ink-500);
+}
+
+@media (max-width: 900px) {
+    .review-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .review-filter-actions {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 560px) {
+    .review-filters {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 760px) {
+    .review-student {
+        align-items: flex-start;
+    }
+
+    .review-student strong {
+        white-space: normal;
+    }
+}

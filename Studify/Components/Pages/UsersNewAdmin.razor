@@ -1,0 +1,201 @@
+@page "/users/new-admin"
+@attribute [Authorize(Policy = ApplicationPolicies.AdminOnly)]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Studify.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject AuditLogService Audit
+@inject NavigationManager NavigationManager
+@inject ILogger<UsersNewAdmin> Logger
+
+<PageTitle>Новый администратор — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Пользователи</span>
+        <h1 class="page-title">Новый администратор</h1>
+        <p class="page-lead">Создать администратора может только главный администратор. Новый администратор сможет управлять пользователями, контентом и настройками, но не составом администраторов.</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="users">
+            <Icon Name="users" Class="icon-sm"/> К списку пользователей
+        </a>
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="Проверяем права…"/>
+}
+else if (!isPrimaryAdmin)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="lock"/>
+        <h3>Недостаточно прав</h3>
+        <p>Создавать новых администраторов может только главный администратор.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="users">К списку пользователей</a>
+    </div>
+}
+else
+{
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-danger mb-3" role="alert">@errorMessage</div>
+    }
+
+    <div class="surface surface-pad admin-create-card">
+        <EditForm Model="Input" method="post" Enhance="false" OnValidSubmit="CreateAdminAsync" FormName="newAdmin" data-unsaved-guard>
+            <DataAnnotationsValidator/>
+            <ValidationSummary class="text-danger" role="alert"/>
+
+            <div class="field">
+                <label for="AdminFullName" class="form-label">ФИО администратора</label>
+                <InputText id="AdminFullName" class="form-control" @bind-Value="Input.FullName" autocomplete="name" placeholder="Иванов Иван Иванович"/>
+                <ValidationMessage For="() => Input.FullName"/>
+            </div>
+            <div class="field">
+                <label for="AdminEmail" class="form-label">Email (логин)</label>
+                <InputText id="AdminEmail" class="form-control" @bind-Value="Input.Email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="admin2@example.ru"/>
+                <div class="form-text">Этот адрес будет использоваться как логин для входа.</div>
+                <ValidationMessage For="() => Input.Email"/>
+            </div>
+            <div class="field">
+                <label for="AdminPassword" class="form-label">Пароль</label>
+                <InputText id="AdminPassword" class="form-control" @bind-Value="Input.Password" type="password" autocomplete="new-password"/>
+                <div class="form-text">Не короче 6 символов: заглавная, строчная буква, цифра и спецсимвол.</div>
+                <ValidationMessage For="() => Input.Password"/>
+            </div>
+            <div class="field">
+                <label for="AdminPasswordConfirm" class="form-label">Повторите пароль</label>
+                <InputText id="AdminPasswordConfirm" class="form-control" @bind-Value="Input.ConfirmPassword" type="password" autocomplete="new-password"/>
+                <ValidationMessage For="() => Input.ConfirmPassword"/>
+            </div>
+
+            <div class="user-form-actions">
+                <button type="submit" class="btn btn-primary" disabled="@isSaving">
+                    @(isSaving ? "Создаём…" : "Создать администратора")
+                </button>
+                <a class="btn btn-ghost" href="users">Отмена</a>
+            </div>
+        </EditForm>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromForm(FormName = "newAdmin")]
+    private InputModel Input { get; set; } = default!;
+
+    private bool isLoading = true;
+    private bool isPrimaryAdmin;
+    private bool isSaving;
+    private string? errorMessage;
+    private ApplicationUser? currentAdmin;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new InputModel();
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            currentAdmin = await UserManager.GetUserAsync(authState.User);
+            isPrimaryAdmin = currentAdmin?.IsPrimaryAdmin == true;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось проверить права главного администратора");
+            errorMessage = "Не удалось проверить права. Обновите страницу.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task CreateAdminAsync(EditContext context)
+    {
+        if (isSaving || !isPrimaryAdmin || currentAdmin is null)
+        {
+            return;
+        }
+
+        errorMessage = null;
+        isSaving = true;
+        try
+        {
+            var email = Input.Email.Trim();
+            if (await UserManager.FindByEmailAsync(email) is not null
+                || await UserManager.FindByNameAsync(email) is not null)
+            {
+                errorMessage = "Пользователь с таким Email уже существует.";
+                return;
+            }
+
+            var user = new ApplicationUser
+            {
+                UserName = email,
+                Email = email,
+                FullName = Input.FullName.Trim(),
+                EmailConfirmed = true,
+                IsPrimaryAdmin = false
+            };
+
+            var createResult = await UserManager.CreateAsync(user, Input.Password);
+            if (!createResult.Succeeded)
+            {
+                errorMessage = string.Join(" ", createResult.Errors.Select(error => error.Description));
+                return;
+            }
+
+            var roleResult = await UserManager.AddToRoleAsync(user, ApplicationRoles.Administrator);
+            if (!roleResult.Succeeded)
+            {
+                await UserManager.DeleteAsync(user);
+                errorMessage = string.Join(" ", roleResult.Errors.Select(error => error.Description));
+                return;
+            }
+
+            await Audit.RecordAsync(
+                currentAdmin.Id,
+                currentAdmin.FullName,
+                "user.created_admin",
+                "user",
+                user.Id,
+                $"Создан администратор «{user.FullName}» ({user.Email}).");
+
+            NavigationManager.NavigateTo("users?createdAdmin=1", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось создать администратора");
+            errorMessage = "Не удалось создать администратора. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "Укажите ФИО администратора.")]
+        [StringLength(150, ErrorMessage = "ФИО — не длиннее 150 символов.")]
+        public string FullName { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Укажите Email.")]
+        [EmailAddress(ErrorMessage = "Укажите корректный Email.")]
+        public string Email { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Укажите пароль.")]
+        [StringLength(100, MinimumLength = 6, ErrorMessage = "Пароль — от 6 до 100 символов.")]
+        public string Password { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Повторите пароль.")]
+        [Compare(nameof(Password), ErrorMessage = "Пароли не совпадают.")]
+        public string ConfirmPassword { get; set; } = string.Empty;
+    }
+}

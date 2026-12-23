@@ -1,0 +1,207 @@
+@page "/videos"
+@attribute [Authorize]
+
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using Studify.Data
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserScopeService ScopeService
+
+<PageTitle>Видеоролики — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Видеоролики</span>
+        <h1 class="page-title">Видеоролики</h1>
+    </div>
+    @if (isStaff)
+    {
+        <div class="page-actions">
+            <a class="btn btn-primary" href="videos/new">
+                <Icon Name="plus" Class="icon-sm"/> Новый видеоролик
+            </a>
+        </div>
+    }
+</section>
+
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="alert alert-success mb-3" role="status">@statusMessage</div>
+}
+
+<form class="videos-filter surface" method="get" action="videos">
+    <div class="videos-filter-search">
+        <label class="visually-hidden" for="videos-q">Поиск по заголовку</label>
+        <span class="videos-filter-search-icon"><Icon Name="search" Class="icon-sm"/></span>
+        <input id="videos-q" name="q" class="form-control" type="search" value="@Search"
+               placeholder="Поиск по заголовку" autocomplete="off"/>
+    </div>
+
+    <div class="videos-filter-section">
+        <label class="visually-hidden" for="videos-section">Предмет</label>
+        <select id="videos-section" name="section" class="form-select" data-auto-submit>
+            <option value="">Все предметы</option>
+            @foreach (var section in sections)
+            {
+                <option value="@section.Id" selected="@(Section == section.Id)">@section.Title</option>
+            }
+        </select>
+    </div>
+
+    <button type="submit" class="btn btn-ghost">Найти</button>
+
+    @if (HasFilters)
+    {
+        <a class="btn btn-link" href="videos">Сбросить</a>
+    }
+</form>
+
+@if (videos.Count == 0)
+{
+    <div class="empty-state surface">
+        <Icon Name="video"/>
+        <h3>@(HasFilters ? "Ничего не найдено" : "Видеороликов пока нет")</h3>
+        @if (HasFilters)
+        {
+            <p>Попробуйте изменить запрос или выбрать другой предмет.</p>
+        }
+        @if (isStaff && !HasFilters)
+        {
+            <a class="btn btn-primary btn-sm mt-3" href="videos/new">Добавить первый видеоролик</a>
+        }
+    </div>
+}
+else
+{
+    <div class="videos-grid">
+        @foreach (var video in videos)
+        {
+            <VideoCard Video="video" IsStaff="isStaff"/>
+        }
+    </div>
+
+    @if (totalPages > 1)
+    {
+        <nav class="pager" aria-label="Страницы видеороликов">
+            @if (page > 1)
+            {
+                <a class="btn btn-ghost btn-sm" href="@PageUrl(page - 1)">
+                    <Icon Name="arrow-right" Class="icon-sm pager-back"/> Назад
+                </a>
+            }
+            else
+            {
+                <span class="btn btn-ghost btn-sm" aria-disabled="true">
+                    <Icon Name="arrow-right" Class="icon-sm pager-back"/> Назад
+                </span>
+            }
+
+            <span class="pager-info">Страница @(page) из @totalPages</span>
+
+            @if (page < totalPages)
+            {
+                <a class="btn btn-ghost btn-sm" href="@PageUrl(page + 1)">
+                    Вперёд <Icon Name="arrow-right" Class="icon-sm"/>
+                </a>
+            }
+            else
+            {
+                <span class="btn btn-ghost btn-sm" aria-disabled="true">
+                    Вперёд <Icon Name="arrow-right" Class="icon-sm"/>
+                </span>
+            }
+        </nav>
+    }
+}
+
+@code {
+    private const int PageSize = 9;
+
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Search { get; set; }
+
+    [SupplyParameterFromQuery(Name = "section")]
+    public int? Section { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int PageNumber { get; set; } = 1;
+
+    [SupplyParameterFromQuery(Name = "saved")]
+    public string? Saved { get; set; }
+
+    private List<Video> videos = [];
+    private List<Section> sections = [];
+    private UserScope scope = UserScope.Anonymous;
+    private bool isStaff;
+    private int page = 1;
+    private int totalPages = 1;
+
+    private bool HasFilters => !string.IsNullOrWhiteSpace(Search) || Section is > 0;
+
+    private string? statusMessage => Saved switch
+    {
+        "deleted" => "Видеоролик удалён.",
+        _ => null
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        scope = await ScopeService.GetAsync();
+        isStaff = scope.IsStaff;
+
+        sections = await DbContext.Sections
+            .AsNoTracking()
+            .VisibleSections(scope)
+            .OrderBy(section => section.SortOrder)
+            .ThenBy(section => section.Id)
+            .ToListAsync();
+
+        var query = DbContext.Videos
+            .AsNoTracking()
+            .Include(video => video.Section)
+            .Include(video => video.Post)
+            .VisibleVideos(scope)
+            .AsQueryable();
+
+        if (Section is > 0)
+        {
+            query = query.Where(video => video.SectionId == Section);
+        }
+
+        if (!string.IsNullOrWhiteSpace(Search))
+        {
+            var pattern = $"%{Search.Trim()}%";
+            query = query.Where(video => EF.Functions.ILike(video.Title, pattern));
+        }
+
+        var total = await query.CountAsync();
+        totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)PageSize));
+        page = Math.Clamp(PageNumber, 1, totalPages);
+
+        videos = await query
+            .OrderByDescending(video => video.UploadedAt)
+            .ThenByDescending(video => video.Id)
+            .Skip((page - 1) * PageSize)
+            .Take(PageSize)
+            .ToListAsync();
+    }
+
+    private string PageUrl(int target)
+    {
+        var parameters = new List<string> { $"page={target}" };
+
+        if (!string.IsNullOrWhiteSpace(Search))
+        {
+            parameters.Add($"q={Uri.EscapeDataString(Search.Trim())}");
+        }
+
+        if (Section is > 0)
+        {
+            parameters.Add($"section={Section}");
+        }
+
+        return $"videos?{string.Join("&", parameters)}";
+    }
+}

@@ -1,0 +1,90 @@
+@inject TerminologyService T
+
+@if (Entry is not null)
+{
+    <section class="transfer-report transfer-preview surface surface-pad" aria-live="polite">
+        <div class="transfer-report-head">
+            <div>
+                <span class="side-label">Предварительная проверка</span>
+                <h2>Превью импорта</h2>
+            </div>
+            <div class="transfer-report-counts">
+                <span class="chip tone-mint">Будет создано: @Entry.Preview.Created</span>
+                <span class="chip tone-sky">Будет обновлено: @Entry.Preview.Updated</span>
+                <span class="chip chip-plain">Будет пропущено: @Entry.Preview.Skipped</span>
+                @if (Entry.Preview.Deleted > 0)
+                {
+                    <span class="chip tone-amber">Будет удалено: @Entry.Preview.Deleted</span>
+                }
+                @if (Entry.Preview.Errors > 0)
+                {
+                    <span class="chip tone-rose">Ошибок: @Entry.Preview.Errors</span>
+                }
+            </div>
+        </div>
+
+        @if (Entry.Preview.Lines.Count > 0)
+        {
+            <ul class="transfer-report-lines">
+                @foreach (var line in Entry.Preview.Lines)
+                {
+                    <li>@line</li>
+                }
+            </ul>
+        }
+
+        <p class="form-text transfer-preview-note">
+            Режим: @ModeLabel(Entry.Mode). Превью ничего не меняет в базе — это только расчёт по архиву.
+            @if (Entry.Mode == TransferImportMode.Replace)
+            {
+                <span> Перед заменой можно сделать экспорт или резервную копию базы.</span>
+            }
+        </p>
+
+        @if (Entry.Preview.Messages.Count > 0)
+        {
+            <details class="transfer-report-details" open="@(Entry.Preview.Errors > 0 ? "open" : null)">
+                <summary>Замечания (@Entry.Preview.Messages.Count)</summary>
+                <ul>
+                    @foreach (var message in Entry.Preview.Messages)
+                    {
+                        <li>@message</li>
+                    }
+                </ul>
+            </details>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(PreviewId))
+        {
+            if (Entry.Mode == TransferImportMode.Replace && !Entry.ConfirmReplace)
+            {
+                <div class="alert alert-warning mt-3 mb-0" role="status">
+                    Для режима замены отметьте «Подтверждаю замену выбранных разделов» и нажмите «Проверить архив» ещё раз.
+                </div>
+            }
+            else
+            {
+                <form method="post" action="transfer/import/run" data-enhance="false" data-busy-submit class="transfer-preview-actions">
+                    <AntiforgeryToken/>
+                    <input type="hidden" name="previewId" value="@PreviewId"/>
+                    <button type="submit" class="btn btn-primary" data-busy-text="Импортируем…" disabled="@(Entry.Preview.Errors > 0)">
+                        <Icon Name="upload" Class="icon-sm"/> Импортировать по этому превью
+                    </button>
+                    <span class="form-text">Архив уже загружен на сервер — выбирать файл заново не нужно.</span>
+                </form>
+            }
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public TransferPreviewEntry? Entry { get; set; }
+    [Parameter] public string? PreviewId { get; set; }
+
+    private string ModeLabel(TransferImportMode mode) => mode switch
+    {
+        TransferImportMode.Replace => "заменить содержимое выбранных разделов",
+        TransferImportMode.Update => "обновить по ключам",
+        _ => "дополнить"
+    };
+}

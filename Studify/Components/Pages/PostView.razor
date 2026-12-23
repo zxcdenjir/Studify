@@ -1,0 +1,507 @@
+@page "/posts/{Id:int}"
+@attribute [Authorize]
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using Studify.Data
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserScopeService UserScope
+@inject TerminologyService T
+
+<PageTitle>@(post?.Title ?? "Тема") — Studify</PageTitle>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем тему"/>
+}
+else if (post is null)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Тема не найдена</h3>
+        <p>@T.S("Возможно, её удалили, она не опубликована или недоступна вашей группе.")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="posts">К предметам</a>
+    </div>
+}
+else
+{
+    <nav class="post-breadcrumbs" aria-label="Навигация по теме">
+        <a href="posts">
+            <span class="icon-back"><Icon Name="arrow-right" Class="icon-sm"/></span> Предметы
+        </a>
+        @if (post.Section is not null)
+        {
+            <span aria-hidden="true">/</span>
+            <a href="posts?section=@post.SectionId">@post.Section.Title</a>
+        }
+        <span aria-hidden="true">/</span>
+        <span>@post.Title</span>
+    </nav>
+
+    <article class="post-view">
+        <header class="post-view-head">
+            <div class="post-view-meta">
+                @if (isStaff)
+                {
+                    <span class="chip @(post.Status == PostStatus.Published ? "tone-mint" : "tone-amber")">
+                        <span class="dot"></span>@(post.Status == PostStatus.Published ? "Опубликована" : "Черновик")
+                    </span>
+                }
+                <span class="post-view-date">@DateLabel</span>
+                @if (!string.IsNullOrWhiteSpace(post.Author?.FullName))
+                {
+                    <span class="post-view-author">@post.Author.FullName</span>
+                }
+            </div>
+
+            <h1 class="post-view-title">@post.Title</h1>
+
+            @if (!string.IsNullOrWhiteSpace(post.Summary))
+            {
+                <p class="post-view-lead">@post.Summary</p>
+            }
+
+            @if (isStaff)
+            {
+                <div class="post-view-actions">
+                    <a class="btn btn-ghost btn-sm" href="posts/@post.Id/edit">
+                        <Icon Name="pen" Class="icon-sm"/> Изменить тему
+                    </a>
+                    <a class="btn btn-ghost btn-sm" href="posts/@post.Id/steps">
+                        <Icon Name="post" Class="icon-sm"/> Редактировать теорию
+                    </a>
+                </div>
+            }
+        </header>
+
+        @if (!string.IsNullOrWhiteSpace(post.Content))
+        {
+            <div class="post-content">@post.Content</div>
+        }
+
+        <section class="post-steps">
+            <div class="section-head">
+                <h2>Теория</h2>
+                <span class="post-steps-count">@StepsLabel</span>
+            </div>
+
+            @if (post.Steps.Count == 0)
+            {
+                <div class="empty-state surface post-steps-empty">
+                    <Icon Name="post"/>
+                    <h3>Теория пока не добавлена</h3>
+                    <p>@(isStaff ? T.S("Добавьте шаги теории с текстом и изображениями — студенты увидят их здесь.") : T.S("Преподаватель ещё не добавил шаги теории к этой теме."))</p>
+                    @if (isStaff)
+                    {
+                        <a class="btn btn-primary btn-sm mt-3" href="posts/@post.Id/steps">Добавить теорию</a>
+                    }
+                </div>
+            }
+            else
+            {
+                <ol class="post-step-list">
+                    @foreach (var step in post.Steps.OrderBy(step => step.SortOrder).ThenBy(step => step.Id))
+                    {
+                        <li class="post-step">
+                            <span class="post-step-number" aria-hidden="true">@step.SortOrder</span>
+                            <div class="post-step-body">
+                                <h3>@step.Title</h3>
+                                @if (!string.IsNullOrWhiteSpace(step.Content))
+                                {
+                                    <div class="post-step-text">@step.Content</div>
+                                }
+
+                                @if (step.Images.Count > 0)
+                                {
+                                    <div class="post-step-images">
+                                        @foreach (var image in step.Images.OrderBy(image => image.SortOrder).ThenBy(image => image.Id))
+                                        {
+                                            var imageUrl = $"posts/{post.Id}/steps/{step.Id}/images/{image.Id}";
+                                            <a class="post-step-image" href="@imageUrl"
+                                               data-lightbox data-lightbox-src="@imageUrl"
+                                               data-lightbox-caption="@step.Title"
+                                               title="Открыть изображение">
+                                                <img src="@imageUrl"
+                                                     alt="Иллюстрация к шагу «@step.Title»" loading="lazy" decoding="async"/>
+                                                <span class="post-step-zoom"><Icon Name="search" Class="icon-sm"/> Открыть изображение</span>
+                                            </a>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </li>
+                    }
+                </ol>
+            }
+        </section>
+
+        @if (tasks.Count > 0)
+        {
+            <section class="post-tasks">
+                <div class="section-head">
+                    <h2>Задания и практические работы</h2>
+                    <span class="post-tasks-count">@TasksLabel</span>
+                </div>
+
+                <ul class="post-task-list">
+                    @foreach (var item in tasks)
+                    {
+                        var link = TaskLink(item);
+                        var kind = KindLabel(item.Kind);
+                        <li>
+                            @if (link is not null)
+                            {
+                                <a class="post-task" href="@link">
+                                    <span class="post-task-icon">
+                                        <Icon Name="@(item.Kind == CourseTaskKind.PracticalWork ? "flask" : "tasks")" Class="icon-sm"/>
+                                    </span>
+                                    <span class="post-task-text">
+                                        <strong>@item.Title</strong>
+                                        <small>
+                                            <span class="chip chip-plain post-task-kind">@kind</span>
+                                            @if (isStaff)
+                                            {
+                                                <text>@TaskGroupsLabel(item.GroupsCount) · до @item.MaxScore баллов</text>
+                                            }
+                                            else
+                                            {
+                                                <text>@TaskDeadlineLabel(item) · до @item.MaxScore баллов</text>
+                                            }
+                                        </small>
+                                    </span>
+                                    @if (isStaff)
+                                    {
+                                        <span class="chip chip-plain">@TaskGroupsLabel(item.GroupsCount)</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="chip tone-brand post-task-action">
+                                            <span class="dot"></span>@TaskActionLabel(item)
+                                        </span>
+                                    }
+                                    <Icon Name="arrow-right" Class="icon-sm post-task-arrow"/>
+                                </a>
+                            }
+                            else
+                            {
+                                <div class="post-task is-closed">
+                                    <span class="post-task-icon">
+                                        <Icon Name="@(item.Kind == CourseTaskKind.PracticalWork ? "flask" : "tasks")" Class="icon-sm"/>
+                                    </span>
+                                    <span class="post-task-text">
+                                        <strong>@item.Title</strong>
+                                        <small>
+                                            <span class="chip chip-plain post-task-kind">@kind</span>
+                                            @if (isStaff)
+                                            {
+                                                <text>@TaskGroupsLabel(item.GroupsCount) · до @item.MaxScore баллов</text>
+                                            }
+                                            else
+                                            {
+                                                <text>@TaskDeadlineLabel(item) · до @item.MaxScore баллов</text>
+                                            }
+                                        </small>
+                                    </span>
+                                    <span class="chip @TaskStateTone(item)">
+                                        <span class="dot"></span>@TaskStateLabel(item)
+                                    </span>
+                                </div>
+                            }
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+
+        @if (videos.Count > 0)
+        {
+            <section class="post-videos">
+                <div class="section-head">
+                    <h2>Видео к теме</h2>
+                    <span class="post-videos-count">@VideosLabel</span>
+                </div>
+
+                <ul class="post-video-list">
+                    @foreach (var video in videos)
+                    {
+                        <li>
+                            <a class="post-video" href="videos/@video.Id">
+                                <span class="post-video-icon"><Icon Name="video" Class="icon-sm"/></span>
+                                <span class="post-video-text">
+                                    <strong>@video.Title</strong>
+                                    <small>@VideoFormat.Size(video.SizeBytes) · @video.UploadedAt.ToLocalTime().ToString("d MMMM yyyy", Ru)</small>
+                                </span>
+                                <Icon Name="arrow-right" Class="icon-sm post-video-arrow"/>
+                            </a>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+    </article>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter]
+    public int Id { get; set; }
+
+    private Post? post;
+    private List<PostTaskRow> tasks = [];
+    private List<Video> videos = [];
+    private UserScope scope = Studify.Services.UserScope.Anonymous;
+    private bool isStaff;
+    private bool isLoading = true;
+
+    private string DateLabel
+    {
+        get
+        {
+            if (post is null)
+            {
+                return string.Empty;
+            }
+
+            var date = (post.PublishedAt ?? post.UpdatedAt).ToLocalTime();
+            return post.Status == PostStatus.Published
+                ? date.ToString("d MMMM yyyy", Ru)
+                : $"обновлена {date.ToString("d MMMM yyyy", Ru)}";
+        }
+    }
+
+    private string StepsLabel
+    {
+        get
+        {
+            var count = post?.Steps.Count ?? 0;
+            return count == 0
+                ? "без шагов"
+                : $"{count} {Plural(count, "шаг", "шага", "шагов")}";
+        }
+    }
+
+    private string VideosLabel
+    {
+        get
+        {
+            var count = videos.Count;
+            return $"{count} {Plural(count, "видео", "видео", "видео")}";
+        }
+    }
+
+    private string TasksLabel
+    {
+        get
+        {
+            var count = tasks.Count;
+            return $"{count} {Plural(count, "работа", "работы", "работ")}";
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        scope = await UserScope.GetAsync();
+        isStaff = scope.IsStaff;
+
+        post = await DbContext.Posts
+            .AsNoTracking()
+            .AsSplitQuery()
+            .VisiblePosts(scope)
+            .Include(item => item.Section)
+            .Include(item => item.Author)
+            .Include(item => item.Steps)
+                .ThenInclude(step => step.Images)
+            .FirstOrDefaultAsync(item => item.Id == Id);
+
+        if (post is not null)
+        {
+            videos = await DbContext.Videos
+                .AsNoTracking()
+                .VisibleVideos(scope)
+                .Where(video => video.PostId == post.Id)
+                .OrderByDescending(video => video.UploadedAt)
+                .ThenByDescending(video => video.Id)
+                .ToListAsync();
+
+            tasks = await LoadTasksAsync();
+        }
+
+        isLoading = false;
+    }
+
+    private async Task<List<PostTaskRow>> LoadTasksAsync()
+    {
+        if (isStaff)
+        {
+            return await DbContext.CourseTasks
+                .AsNoTracking()
+                .ManagedTasks(scope)
+                .Where(task => task.PostId == Id)
+                .OrderBy(task => task.Title)
+                .Select(task => new PostTaskRow(
+                    task.Id,
+                    task.Title,
+                    task.Kind,
+                    task.MaxScore,
+                    true,
+                    null,
+                    task.TaskGroups.Count(),
+                    null))
+                .ToListAsync();
+        }
+
+        if (scope.GroupId is not int groupId)
+        {
+            return [];
+        }
+
+        var links = await DbContext.TaskGroups
+            .AsNoTracking()
+            .StudentTaskGroups(scope)
+            .Where(link => link.CourseTask!.PostId == Id)
+            .OrderBy(link => link.Deadline == null)
+            .ThenBy(link => link.Deadline)
+            .ThenBy(link => link.CourseTask!.Title)
+            .Select(link => new
+            {
+                link.CourseTask!.Id,
+                link.CourseTask.Title,
+                link.CourseTask.Kind,
+                link.CourseTask.MaxScore,
+                link.IsOpen,
+                link.Deadline
+            })
+            .ToListAsync();
+
+        if (links.Count == 0)
+        {
+            return [];
+        }
+
+        var taskIds = links.Select(link => link.Id).ToList();
+        var studentId = scope.UserId ?? string.Empty;
+        var submissions = await DbContext.TaskSubmissions
+            .AsNoTracking()
+            .Where(submission => submission.StudentId == studentId && taskIds.Contains(submission.TaskId))
+            .OrderByDescending(submission => submission.SubmittedAt)
+            .ThenByDescending(submission => submission.Id)
+            .Select(submission => new { submission.TaskId, submission.Status })
+            .ToListAsync();
+
+        var latest = new Dictionary<int, SubmissionStatus>();
+        foreach (var submission in submissions)
+        {
+            latest.TryAdd(submission.TaskId, submission.Status);
+        }
+
+        return links
+            .Select(link => new PostTaskRow(
+                link.Id,
+                link.Title,
+                link.Kind,
+                link.MaxScore,
+                link.IsOpen,
+                link.Deadline,
+                1,
+                latest.TryGetValue(link.Id, out var status) ? status : null))
+            .ToList();
+    }
+
+    private string? TaskLink(PostTaskRow task)
+    {
+        if (isStaff)
+        {
+            return $"tasks/{task.Id}/edit";
+        }
+
+        return CanSubmit(task) ? $"tasks/{task.Id}/submit" : null;
+    }
+
+    private static bool CanSubmit(PostTaskRow task) =>
+        task.IsOpen
+        && (task.Deadline is null || task.Deadline > DateTimeOffset.UtcNow)
+        && (task.LatestStatus is null || task.LatestStatus == SubmissionStatus.NeedsRevision);
+
+    private static string TaskActionLabel(PostTaskRow task) =>
+        task.LatestStatus == SubmissionStatus.NeedsRevision ? "Отправить повторно" : "Отправить работу";
+
+    private static string TaskStateLabel(PostTaskRow task)
+    {
+        if (!task.IsOpen)
+        {
+            return "Закрыто";
+        }
+
+        if (task.Deadline is { } deadline && deadline <= DateTimeOffset.UtcNow)
+        {
+            return "Срок вышел";
+        }
+
+        return task.LatestStatus switch
+        {
+            SubmissionStatus.Submitted => "На проверке",
+            SubmissionStatus.Reviewed => "Проверено",
+            SubmissionStatus.NeedsRevision => "На доработке",
+            _ => "Не сдано"
+        };
+    }
+
+    private static string TaskStateTone(PostTaskRow task)
+    {
+        if (!task.IsOpen || (task.Deadline is { } deadline && deadline <= DateTimeOffset.UtcNow))
+        {
+            return "tone-slate";
+        }
+
+        return task.LatestStatus switch
+        {
+            SubmissionStatus.Submitted => "tone-sky",
+            SubmissionStatus.Reviewed => "tone-mint",
+            SubmissionStatus.NeedsRevision => "tone-rose",
+            _ => "tone-amber"
+        };
+    }
+
+    private static string KindLabel(CourseTaskKind kind) =>
+        kind == CourseTaskKind.PracticalWork ? "Практическая работа" : "Задание";
+
+    private static string TaskDeadlineLabel(PostTaskRow task) =>
+        task.Deadline is { } deadline
+            ? $"дедлайн {deadline.ToLocalTime().ToString("d MMMM, HH:mm", Ru)}"
+            : "без дедлайна";
+
+    private string TaskGroupsLabel(int count) =>
+        count == 0
+            ? T.S("без групп")
+            : T.S($"{count} {Plural(count, "группа", "группы", "групп")}");
+
+    private sealed record PostTaskRow(
+        int Id,
+        string Title,
+        CourseTaskKind Kind,
+        int MaxScore,
+        bool IsOpen,
+        DateTimeOffset? Deadline,
+        int GroupsCount,
+        SubmissionStatus? LatestStatus);
+
+    private static string Plural(int count, string one, string few, string many)
+    {
+        var mod100 = count % 100;
+        if (mod100 is >= 11 and <= 14)
+        {
+            return many;
+        }
+
+        return (count % 10) switch
+        {
+            1 => one,
+            2 or 3 or 4 => few,
+            _ => many
+        };
+    }
+}

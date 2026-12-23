@@ -1,0 +1,87 @@
+@using System.Globalization
+@using Studify.Data
+
+<article class="post-card surface">
+    <div class="post-card-body">
+        <div class="post-card-meta">
+            @if (ShowSection && Post.Section is not null)
+            {
+                <a class="chip tone-brand post-card-section" href="posts?section=@Post.SectionId">
+                    <Icon Name="grid" Class="icon-sm"/> @Post.Section.Title
+                </a>
+            }
+            @if (IsStaff)
+            {
+                <span class="chip @(Post.Status == PostStatus.Published ? "tone-mint" : "tone-amber")">
+                    <span class="dot"></span>@StatusLabel
+                </span>
+            }
+            <span class="post-card-steps">@StepsLabel</span>
+        </div>
+
+        <h2><a href="posts/@Post.Id">@Post.Title</a></h2>
+
+        @if (!string.IsNullOrWhiteSpace(Post.Summary))
+        {
+            <p>@Post.Summary</p>
+        }
+
+        <div class="post-card-foot">
+            <span class="post-card-date">@DateLabel</span>
+            <div class="post-card-actions">
+                @if (IsStaff)
+                {
+                    <a class="btn btn-ghost btn-sm" href="posts/@Post.Id/edit">Изменить</a>
+                }
+                <a class="btn btn-soft btn-sm" href="posts/@Post.Id">
+                    Читать <Icon Name="arrow-right" Class="icon-sm"/>
+                </a>
+            </div>
+        </div>
+    </div>
+</article>
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter, EditorRequired] public Post Post { get; set; } = default!;
+
+    [Parameter] public int StepsCount { get; set; }
+
+    [Parameter] public bool IsStaff { get; set; }
+
+    [Parameter] public bool ShowSection { get; set; } = true;
+
+    private string StatusLabel => Post.Status == PostStatus.Published ? "Опубликован" : "Черновик";
+
+    private string StepsLabel => StepsCount == 0
+        ? "Без шагов"
+        : $"{StepsCount} {Plural(StepsCount, "шаг", "шага", "шагов")}";
+
+    private string DateLabel
+    {
+        get
+        {
+            var date = (Post.PublishedAt ?? Post.UpdatedAt).ToLocalTime();
+            return Post.Status == PostStatus.Published
+                ? date.ToString("d MMMM yyyy", Ru)
+                : $"обновлён {date.ToString("d MMMM yyyy", Ru)}";
+        }
+    }
+
+    private static string Plural(int count, string one, string few, string many)
+    {
+        var mod100 = count % 100;
+        if (mod100 is >= 11 and <= 14)
+        {
+            return many;
+        }
+
+        return (count % 10) switch
+        {
+            1 => one,
+            2 or 3 or 4 => few,
+            _ => many
+        };
+    }
+}

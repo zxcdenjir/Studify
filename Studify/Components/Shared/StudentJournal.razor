@@ -1,0 +1,176 @@
+@using System.Globalization
+@inject TerminologyService T
+
+@if (Data.Subjects.Count == 0)
+{
+    <div class="empty-state journal-empty">
+        <Icon Name="book"/>
+        <h3>@T.S(EmptyTitle)</h3>
+        <p>@T.S(EmptyText)</p>
+    </div>
+}
+else
+{
+    <div class="journal-subjects">
+        @foreach (var subject in Data.Subjects)
+        {
+            <section class="journal-subject">
+                <header class="journal-subject-head">
+                    <span class="journal-subject-icon"><Icon Name="@SectionIcons.Resolve(subject.Icon)" Class="icon-sm"/></span>
+                    <div class="journal-subject-title">
+                        <strong>@subject.Title</strong>
+                        <small>Сдано @subject.Submitted из @subject.Total · проверено @subject.Reviewed</small>
+                    </div>
+                    @if (subject.Average is { } avg)
+                    {
+                        <span class="chip @GradeMath.Tone(avg)" title="Средний балл по проверенным работам">
+                            @GradeMath.PercentLabel(avg) · @GradeMath.ScoreLabel(avg)
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="chip tone-slate">Нет оценок</span>
+                    }
+                    <div class="journal-progress"
+                         role="progressbar"
+                         aria-valuenow="@GradeMath.PercentInt(subject.Average)"
+                         aria-valuemin="0"
+                         aria-valuemax="100"
+                         aria-label="Средний балл по предмету @subject.Title">
+                        <span style="width: @GradeMath.PercentWidth(subject.Average)"></span>
+                    </div>
+                </header>
+
+                <div class="journal-scroll" tabindex="0" role="region" aria-label="Журнал по предмету @subject.Title">
+                    <table class="journal-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Тема / задание</th>
+                                <th scope="col">Тип</th>
+                                <th scope="col">Дедлайн</th>
+                                <th scope="col">Сдача</th>
+                                <th scope="col">Статус</th>
+                                <th scope="col">Оценка</th>
+                                <th scope="col">%</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var topic in subject.Entries.GroupBy(entry => entry.TopicTitle))
+                            {
+                                <tr class="journal-topic-row">
+                                    <th colspan="7" scope="colgroup">
+                                        <span class="journal-topic-label">
+                                            <Icon Name="@(topic.Key is null ? "tasks" : "post")" Class="icon-sm"/>
+                                            <span>@(topic.Key ?? "Задания без темы")</span>
+                                        </span>
+                                    </th>
+                                </tr>
+
+                                @foreach (var entry in topic)
+                                {
+                                    var percent = entry.Percent;
+                                    <tr class="journal-row @(entry.CanSubmit ? "is-actionable" : null)">
+                                        <th scope="row" class="journal-task-cell">
+                                            <a class="journal-task-link" href="tasks/@entry.TaskId/submit">@entry.TaskTitle</a>
+                                            @if (entry.IsAfterRevision && entry.IsSubmitted)
+                                            {
+                                                <span class="journal-revision">После доработки</span>
+                                            }
+                                        </th>
+                                        <td data-label="Тип">
+                                            <span class="journal-kind @(entry.Kind == CourseTaskKind.PracticalWork ? "is-practical" : null)"
+                                                  title="@FullKind(entry.Kind)">
+                                                @KindShort(entry.Kind)
+                                            </span>
+                                        </td>
+                                        <td data-label="Дедлайн" class="journal-date @(entry.IsOverdue && entry.Status != SubmissionStatus.Reviewed ? "is-overdue" : null)">
+                                            @(entry.Deadline is { } deadline
+                                                ? deadline.ToLocalTime().ToString("d MMM, HH:mm", Ru)
+                                                : "—")
+                                        </td>
+                                        <td data-label="Сдача" class="journal-date">
+                                            @(entry.SubmittedAt is { } submittedAt
+                                                ? submittedAt.ToLocalTime().ToString("d MMM yyyy", Ru)
+                                                : "—")
+                                        </td>
+                                        <td data-label="Статус">
+                                            <span class="chip @StatusTone(entry.Status)">
+                                                <span class="dot"></span>@StatusLabel(entry.Status)
+                                            </span>
+                                        </td>
+                                        <td data-label="Оценка" class="journal-score">
+                                            @(entry.HasScore ? $"{entry.Score} / {entry.MaxScore}" : "—")
+                                        </td>
+                                        <td data-label="%" class="journal-percent @PercentClass(percent)">
+                                            @(percent is { } value ? $"{value.ToString("0", Ru)}%" : "—")
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <th scope="row">Итого по предмету</th>
+                                <td colspan="3" class="journal-total-text">Сдано @subject.Submitted из @subject.Total</td>
+                                <td class="journal-total-text">Проверено @subject.Reviewed</td>
+                                <td colspan="2">
+                                    @if (subject.Average is { } totalAverage)
+                                    {
+                                        <span class="journal-total-avg">@GradeMath.PercentLabel(totalAverage) · @GradeMath.ScoreLabel(totalAverage)</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="journal-total-avg is-empty">Нет оценок</span>
+                                    }
+                                </td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </section>
+        }
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter, EditorRequired]
+    public StudentJournalData Data { get; set; } = StudentJournalData.Empty;
+
+    [Parameter]
+    public string EmptyTitle { get; set; } = "Журнал пока пуст";
+
+    [Parameter]
+    public string EmptyText { get; set; } = "Задания появятся, когда преподаватель назначит их вашей группе.";
+
+    private static string FullKind(CourseTaskKind kind) =>
+        kind == CourseTaskKind.PracticalWork ? "Практическая работа" : "Задание";
+
+    private static string KindShort(CourseTaskKind kind) =>
+        kind == CourseTaskKind.PracticalWork ? "Практика" : "Задание";
+
+    private static string StatusLabel(SubmissionStatus? status) => status switch
+    {
+        SubmissionStatus.Submitted => "На проверке",
+        SubmissionStatus.Reviewed => "Проверено",
+        SubmissionStatus.NeedsRevision => "На доработке",
+        _ => "Не сдано"
+    };
+
+    private static string StatusTone(SubmissionStatus? status) => status switch
+    {
+        SubmissionStatus.Submitted => "tone-amber",
+        SubmissionStatus.Reviewed => "tone-mint",
+        SubmissionStatus.NeedsRevision => "tone-rose",
+        _ => "tone-slate"
+    };
+
+    private static string PercentClass(double? percent) => percent switch
+    {
+        null => "is-empty",
+        >= 75 => "is-high",
+        >= 50 => "is-mid",
+        _ => "is-low"
+    };
+}

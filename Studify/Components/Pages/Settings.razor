@@ -1,0 +1,526 @@
+@page "/settings"
+@attribute [Authorize(Policy = ApplicationPolicies.AdminOnly)]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using System.ComponentModel.DataAnnotations
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Studify.Services
+
+@inject SystemSettingsService SettingsService
+@inject ApplicationState AppState
+@inject UserManager<ApplicationUser> UserManager
+@inject TerminologyService T
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager NavigationManager
+@inject AuditLogService Audit
+@inject ILogger<Settings> Logger
+
+<PageTitle>Системные настройки — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Администрирование</span>
+        <h1 class="page-title">Системные настройки</h1>
+        <p class="page-lead">Изменения действуют только на новые загрузки.</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="tasks/manage">
+            <Icon Name="tasks" class="icon-sm"/> Управление заданиями
+        </a>
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем настройки"/>
+}
+else if (!isAdmin)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="lock"/>
+        <h3>Настройки доступны администратору</h3>
+        <p>Изменять общие ограничения может только администратор.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="tasks">К заданиям</a>
+    </div>
+}
+else
+{
+    @if (!string.IsNullOrEmpty(savedMessage))
+    {
+        <div class="alert alert-success mb-3" role="status">@savedMessage</div>
+    }
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-danger mb-3" role="alert">@errorMessage</div>
+    }
+
+    <div class="settings-layout">
+        <div class="settings-main">
+            <EditForm Model="Input" method="post" Enhance="false" OnSubmit="HandleSubmit"
+                      FormName="systemSettings" data-unsaved-guard>
+                <DataAnnotationsValidator/>
+                <ValidationSummary class="text-danger" role="alert"/>
+
+                <div class="settings-groups">
+                    <section class="account-card surface">
+                        <div class="settings-head">
+                            <div>
+                                <span class="side-label">Задания и сдачи</span>
+                                <h2>Файлы заданий и работ</h2>
+                            </div>
+                            <span class="chip chip-plain">файл: @SystemSetting.UploadLabel(currentSettings.MaxUploadSizeMb)</span>
+                        </div>
+
+                        <div class="settings-fields">
+                            <div class="field">
+                                <label for="Input.MaxUploadSizeMb" class="form-label">
+                                    Максимальный размер одного файла (МБ)
+                                </label>
+                                <div class="settings-number-row">
+                                    <InputNumber id="Input.MaxUploadSizeMb" class="form-control"
+                                                 @bind-Value="Input.MaxUploadSizeMb"
+                                                 min="@SystemSetting.MinMaxUploadSizeMb"
+                                                 max="@SystemSetting.MaxMaxUploadSizeMb"
+                                                 step="1" inputmode="numeric"/>
+                                    <span class="settings-unit">МБ</span>
+                                </div>
+                                <div class="form-text">
+                                    @T.S("Для вложения задания и файла сдачи студента.") От @SystemSetting.MinMaxUploadSizeMb
+                                    до @SystemSetting.MaxMaxUploadSizeMb МБ, по умолчанию —
+                                    @SystemSetting.DefaultMaxUploadSizeMb МБ.
+                                </div>
+                                <ValidationMessage For="() => Input.MaxUploadSizeMb"/>
+                            </div>
+
+                            <div class="field">
+                                <label for="Input.MaxTaskFiles" class="form-label">
+                                    Файлов в одном задании
+                                </label>
+                                <div class="settings-number-row">
+                                    <InputNumber id="Input.MaxTaskFiles" class="form-control"
+                                                 @bind-Value="Input.MaxTaskFiles"
+                                                 min="@SystemSetting.MinTaskFiles"
+                                                 max="@SystemSetting.MaxTaskFilesLimit"
+                                                 step="1" inputmode="numeric"/>
+                                    <span class="settings-unit">шт.</span>
+                                </div>
+                                <div class="form-text">
+                                    @T.S("Сколько файлов преподаватель может приложить к заданию.") От @SystemSetting.MinTaskFiles
+                                    до @SystemSetting.MaxTaskFilesLimit, по умолчанию — @SystemSetting.DefaultTaskFiles.
+                                </div>
+                                <ValidationMessage For="() => Input.MaxTaskFiles"/>
+                            </div>
+
+                            <div class="field">
+                                <label for="Input.MaxTaskFilesTotalMb" class="form-label">
+                                    Суммарный размер файлов задания (МБ)
+                                </label>
+                                <div class="settings-number-row">
+                                    <InputNumber id="Input.MaxTaskFilesTotalMb" class="form-control"
+                                                 @bind-Value="Input.MaxTaskFilesTotalMb"
+                                                 min="@SystemSetting.MinTaskFilesTotalMb"
+                                                 max="@SystemSetting.MaxTaskFilesTotalMbLimit"
+                                                 step="1" inputmode="numeric"/>
+                                    <span class="settings-unit">МБ</span>
+                                </div>
+                                <div class="form-text">
+                                    Общий объём всех вложений одного задания. От @SystemSetting.MinTaskFilesTotalMb
+                                    до @SystemSetting.MaxTaskFilesTotalMbLimit МБ, по умолчанию —
+                                    @SystemSetting.DefaultTaskFilesTotalMb МБ (1 ГБ).
+                                </div>
+                                <ValidationMessage For="() => Input.MaxTaskFilesTotalMb"/>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="account-card surface">
+                        <div class="settings-head">
+                            <div>
+                                <span class="side-label">Видеоролики</span>
+                                <h2>Загрузка видео</h2>
+                            </div>
+                            <span class="chip chip-plain">сейчас: @SystemSetting.FormatMegabytes(currentSettings.MaxVideoSizeMb)</span>
+                        </div>
+
+                        <div class="settings-fields">
+                            <div class="field">
+                                <label for="Input.MaxVideoSizeMb" class="form-label">
+                                    Максимальный размер видеофайла (МБ)
+                                </label>
+                                <div class="settings-number-row">
+                                    <InputNumber id="Input.MaxVideoSizeMb" class="form-control"
+                                                 @bind-Value="Input.MaxVideoSizeMb"
+                                                 min="@SystemSetting.MinMaxVideoSizeMb"
+                                                 max="@SystemSetting.MaxMaxVideoSizeMb"
+                                                 step="1" inputmode="numeric"/>
+                                    <span class="settings-unit">МБ</span>
+                                </div>
+                                <div class="form-text">
+                                    Форматы MP4, WebM, M4V и OGV. От @SystemSetting.MinMaxVideoSizeMb
+                                    до @SystemSetting.MaxMaxVideoSizeMb МБ, по умолчанию —
+                                    @SystemSetting.DefaultMaxVideoSizeMb МБ (1 ГБ).
+                                </div>
+                                <ValidationMessage For="() => Input.MaxVideoSizeMb"/>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="account-card surface">
+                        <div class="settings-head">
+                            <div>
+                                <span class="side-label">Изображения шагов темы</span>
+                                <h2>Шаги тем</h2>
+                            </div>
+                            <span class="chip chip-plain">
+                                @SystemSetting.FormatMegabytes(currentSettings.MaxPostImageSizeMb) ·
+                                до @currentSettings.MaxPostImagesPerStep на шаг
+                            </span>
+                        </div>
+
+                        <div class="settings-fields">
+                            <div class="field">
+                                <label for="Input.MaxPostImageSizeMb" class="form-label">
+                                    Максимальный размер изображения (МБ)
+                                </label>
+                                <div class="settings-number-row">
+                                    <InputNumber id="Input.MaxPostImageSizeMb" class="form-control"
+                                                 @bind-Value="Input.MaxPostImageSizeMb"
+                                                 min="@SystemSetting.MinMaxPostImageSizeMb"
+                                                 max="@SystemSetting.MaxMaxPostImageSizeMb"
+                                                 step="1" inputmode="numeric"/>
+                                    <span class="settings-unit">МБ</span>
+                                </div>
+                                <div class="form-text">
+                                    Форматы JPG, PNG, WebP и GIF. От @SystemSetting.MinMaxPostImageSizeMb
+                                    до @SystemSetting.MaxMaxPostImageSizeMb МБ, по умолчанию —
+                                    @SystemSetting.DefaultMaxPostImageSizeMb МБ.
+                                </div>
+                                <ValidationMessage For="() => Input.MaxPostImageSizeMb"/>
+                            </div>
+
+                            <div class="field">
+                                <label for="Input.MaxPostImagesPerStep" class="form-label">
+                                    Изображений на один шаг
+                                </label>
+                                <div class="settings-number-row">
+                                    <InputNumber id="Input.MaxPostImagesPerStep" class="form-control"
+                                                 @bind-Value="Input.MaxPostImagesPerStep"
+                                                 min="@SystemSetting.MinMaxPostImagesPerStep"
+                                                 max="@SystemSetting.MaxMaxPostImagesPerStep"
+                                                 step="1" inputmode="numeric"/>
+                                    <span class="settings-unit">шт.</span>
+                                </div>
+                                <div class="form-text">
+                                    Сколько изображений можно прикрепить к одному шагу. От
+                                    @SystemSetting.MinMaxPostImagesPerStep до @SystemSetting.MaxMaxPostImagesPerStep,
+                                    по умолчанию — @SystemSetting.DefaultMaxPostImagesPerStep.
+                                </div>
+                                <ValidationMessage For="() => Input.MaxPostImagesPerStep"/>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="account-card surface">
+                        <div class="settings-head">
+                            <div>
+                                <span class="side-label">Доступ и регистрация</span>
+                                <h2>Самостоятельная регистрация</h2>
+                            </div>
+                            <span class="chip chip-plain">
+                                @(Input.RegistrationMode == RegistrationMode.Closed
+                                    ? "Закрыта"
+                                    : Input.RegistrationMode == RegistrationMode.InviteOnly
+                                        ? "По коду приглашения"
+                                        : "Открыта")
+                            </span>
+                        </div>
+
+                        <div class="field">
+                            <span class="form-label">Кто может создать учётную запись</span>
+                            <InputRadioGroup @bind-Value="Input.RegistrationMode">
+                                <div class="settings-mode-grid" role="radiogroup" aria-label="Режим регистрации">
+                                    <label class="settings-mode-card">
+                                        <InputRadio class="form-check-input" Value="@RegistrationMode.Open"/>
+                                        <span class="settings-mode-body">
+                                            <strong>Открытая регистрация</strong>
+                                            <small>Любой посетитель может зарегистрироваться и сразу войти.</small>
+                                        </span>
+                                    </label>
+                                    <label class="settings-mode-card">
+                                        <InputRadio class="form-check-input" Value="@RegistrationMode.InviteOnly"/>
+                                        <span class="settings-mode-body">
+                                            <strong>По коду приглашения</strong>
+                                            <small>Зарегистрироваться можно только с действующим кодом. Код можно передать студентам или группе.</small>
+                                        </span>
+                                    </label>
+                                    <label class="settings-mode-card">
+                                        <InputRadio class="form-check-input" Value="@RegistrationMode.Closed"/>
+                                        <span class="settings-mode-body">
+                                            <strong>Регистрация закрыта</strong>
+                                            <small>Учётные записи создаёт только администратор: вручную, массово или импортом.</small>
+                                        </span>
+                                    </label>
+                                </div>
+                            </InputRadioGroup>
+                            <div class="form-text">
+                                Режим действует сразу после сохранения и не затрагивает уже созданные учётные записи.
+                                При закрытой регистрации пользователей можно добавлять на страницах «Пользователи» и «Массовое добавление».
+                            </div>
+                        </div>
+
+                        <div class="field" style="margin-top: 1rem;">
+                            <label for="Input.RegistrationInviteCode" class="form-label">Код приглашения</label>
+                            <InputText id="Input.RegistrationInviteCode" class="form-control"
+                                       @bind-Value="Input.RegistrationInviteCode" maxlength="@SystemSetting.MaxRegistrationInviteCodeLength"
+                                       autocomplete="off" placeholder="Оставьте пустым — код будет создан автоматически"/>
+                            <div class="form-text">
+                                Используется только в режиме «По коду приглашения». Сохраните код и передайте его тем, кому нужно зарегистрироваться.
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="account-card surface">
+                        <div class="settings-head">
+                            <div>
+                                <span class="side-label">Термины интерфейса</span>
+                                <h2>Группы или классы</h2>
+                            </div>
+                            <span class="chip chip-plain">
+                                @(Input.TerminologyMode == TerminologyMode.ClassesTeachers
+                                    ? "Классы / учителя / ученики"
+                                    : "Группы / преподаватели / студенты")
+                            </span>
+                        </div>
+
+                        <div class="field">
+                            <span class="form-label">Режим терминов</span>
+                            <InputRadioGroup @bind-Value="Input.TerminologyMode">
+                                <div class="settings-mode-grid" role="radiogroup" aria-label="Терминология интерфейса">
+                                    <label class="settings-mode-card">
+                                        <InputRadio class="form-check-input" Value="@TerminologyMode.GroupsTeachers"/>
+                                        <span class="settings-mode-body">
+                                            <strong>Группы, преподаватели, студенты</strong>
+                                            <small>Как в колледже, техникуме или вузе.</small>
+                                        </span>
+                                    </label>
+                                    <label class="settings-mode-card">
+                                        <InputRadio class="form-check-input" Value="@TerminologyMode.ClassesTeachers"/>
+                                        <span class="settings-mode-body">
+                                            <strong>Классы, учителя, ученики</strong>
+                                            <small>Как в школе или кружке: тексты интерфейса меняются на «классы», «учителя» и «ученики».</small>
+                                        </span>
+                                    </label>
+                                </div>
+                            </InputRadioGroup>
+                            <div class="form-text">
+                                Меняются только подписи интерфейса; структура данных, права и ссылки остаются прежними.
+                                Переключатель сохраняется вместе с остальными настройками и действует сразу после сохранения.
+                            </div>
+                        </div>
+                    </section>
+                </div>
+
+                <div class="form-actions settings-submit">
+                    <button type="submit" class="btn btn-primary">
+                        Сохранить настройки
+                    </button>
+                    <a class="btn btn-ghost" href="">На главную</a>
+                </div>
+            </EditForm>
+
+            <p class="settings-updated">@updatedLabel</p>
+        </div>
+
+        <aside class="settings-side">
+            <section class="side-card surface surface-pad">
+                <span class="side-label">Действующие лимиты</span>
+                <ul class="hint-list">
+                    <li>Файл задания или сдачи — до @SystemSetting.UploadLabel(currentSettings.MaxUploadSizeMb).</li>
+                    <li>
+                        Вложений в задании — до @currentSettings.MaxTaskFiles, суммарно до
+                        @SystemSetting.FormatMegabytes(currentSettings.MaxTaskFilesTotalMb).
+                    </li>
+                    <li>Видеоролик — до @SystemSetting.FormatMegabytes(currentSettings.MaxVideoSizeMb).</li>
+                    <li>
+                        Изображение шага — до @SystemSetting.FormatMegabytes(currentSettings.MaxPostImageSizeMb),
+                        не больше @currentSettings.MaxPostImagesPerStep на шаг.
+                    </li>
+                </ul>
+            </section>
+        </aside>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [SupplyParameterFromForm]
+    private SettingsInput Input { get; set; } = default!;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [SupplyParameterFromQuery(Name = "saved")]
+    private string? Saved { get; set; }
+
+    private bool isLoading = true;
+    private bool isAdmin;
+    private SystemSetting currentSettings = new();
+    private string updatedLabel = "";
+    private string? savedMessage;
+    private string? errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new SettingsInput();
+
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        isAdmin = authState.User.IsInRole(ApplicationRoles.Administrator);
+
+        if (!isAdmin)
+        {
+            isLoading = false;
+            return;
+        }
+
+        try
+        {
+            currentSettings = await SettingsService.GetAsync();
+            updatedLabel = BuildUpdatedLabel(currentSettings);
+
+            if (HttpContext?.Request.Method != "POST")
+            {
+                Input = new SettingsInput
+                {
+                    MaxUploadSizeMb = currentSettings.MaxUploadSizeMb,
+                    MaxTaskFiles = currentSettings.MaxTaskFiles,
+                    MaxTaskFilesTotalMb = currentSettings.MaxTaskFilesTotalMb,
+                    MaxVideoSizeMb = currentSettings.MaxVideoSizeMb,
+                    MaxPostImageSizeMb = currentSettings.MaxPostImageSizeMb,
+                    MaxPostImagesPerStep = currentSettings.MaxPostImagesPerStep,
+                    TerminologyMode = currentSettings.TerminologyMode,
+                    RegistrationMode = currentSettings.RegistrationMode,
+                    RegistrationInviteCode = currentSettings.RegistrationInviteCode
+                };
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить системные настройки");
+            errorMessage = "Не удалось загрузить настройки. Обновите страницу и попробуйте ещё раз.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+
+        if (Saved == "1")
+        {
+            savedMessage = "Настройки сохранены.";
+        }
+    }
+
+    private async Task HandleSubmit(EditContext context)
+    {
+        if (!isAdmin || !context.Validate())
+        {
+            return;
+        }
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = await UserManager.GetUserAsync(authState.User);
+            var saved = await SettingsService.UpdateAsync(
+                new SystemSettingsUpdate(
+                    Input.MaxUploadSizeMb,
+                    Input.MaxTaskFiles,
+                    Input.MaxTaskFilesTotalMb,
+                    Input.MaxVideoSizeMb,
+                    Input.MaxPostImageSizeMb,
+                    Input.MaxPostImagesPerStep,
+                    Input.TerminologyMode,
+                    Input.RegistrationMode,
+                    Input.RegistrationInviteCode),
+                user?.Id);
+            AppState.SetTerminologyMode(saved.TerminologyMode);
+
+            Logger.LogInformation(
+                "Администратор {AdminId} обновил лимиты: файл {MaxFileMb} МБ, файлов в задании {TaskFiles}, суммарно {TaskTotalMb} МБ, видео {VideoMb} МБ, изображение {ImageMb} МБ, изображений на шаг {ImagesPerStep}",
+                user?.Id,
+                saved.MaxUploadSizeMb,
+                saved.MaxTaskFiles,
+                saved.MaxTaskFilesTotalMb,
+                saved.MaxVideoSizeMb,
+                saved.MaxPostImageSizeMb,
+                saved.MaxPostImagesPerStep);
+
+            await Audit.RecordAsync(
+                user?.Id,
+                user?.FullName,
+                "settings.updated",
+                "settings",
+                "1",
+                $"Файл {saved.MaxUploadSizeMb} МБ; файлов в задании {saved.MaxTaskFiles}; суммарно {saved.MaxTaskFilesTotalMb} МБ; видео {saved.MaxVideoSizeMb} МБ; изображение {saved.MaxPostImageSizeMb} МБ; изображений на шаг {saved.MaxPostImagesPerStep}; термины: {(saved.TerminologyMode == TerminologyMode.ClassesTeachers ? "классы/учителя/ученики" : "группы/преподаватели/студенты")}; регистрация: {(saved.RegistrationMode == RegistrationMode.Closed ? "закрыта" : saved.RegistrationMode == RegistrationMode.InviteOnly ? "по коду приглашения" : "открыта")}.");
+
+            NavigationManager.NavigateTo("settings?saved=1", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось сохранить системные настройки");
+            errorMessage = "Не удалось сохранить настройки. Попробуйте ещё раз.";
+        }
+    }
+
+    private static string BuildUpdatedLabel(SystemSetting settings)
+    {
+        if (settings.UpdatedAt == default || settings.UpdatedById is null)
+        {
+            return "Настройки ещё не менялись — действуют значения по умолчанию.";
+        }
+
+        var author = string.IsNullOrWhiteSpace(settings.UpdatedBy?.FullName)
+            ? "администратор"
+            : settings.UpdatedBy.FullName;
+
+        return $"Последнее изменение: {settings.UpdatedAt.ToLocalTime().ToString("d MMMM yyyy, HH:mm", Ru)} · {author}.";
+    }
+
+    private sealed class SettingsInput
+    {
+        [Range(SystemSetting.MinMaxUploadSizeMb, SystemSetting.MaxMaxUploadSizeMb,
+            ErrorMessage = "Укажите размер файла от 1 до 1024 МБ.")]
+        public int MaxUploadSizeMb { get; set; } = SystemSetting.DefaultMaxUploadSizeMb;
+
+        [Range(SystemSetting.MinTaskFiles, SystemSetting.MaxTaskFilesLimit,
+            ErrorMessage = "Укажите количество файлов от 1 до 50.")]
+        public int MaxTaskFiles { get; set; } = SystemSetting.DefaultTaskFiles;
+
+        [Range(SystemSetting.MinTaskFilesTotalMb, SystemSetting.MaxTaskFilesTotalMbLimit,
+            ErrorMessage = "Укажите суммарный размер от 1 до 4096 МБ.")]
+        public int MaxTaskFilesTotalMb { get; set; } = SystemSetting.DefaultTaskFilesTotalMb;
+
+        [Range(SystemSetting.MinMaxVideoSizeMb, SystemSetting.MaxMaxVideoSizeMb,
+            ErrorMessage = "Укажите размер видео от 1 до 4096 МБ.")]
+        public int MaxVideoSizeMb { get; set; } = SystemSetting.DefaultMaxVideoSizeMb;
+
+        [Range(SystemSetting.MinMaxPostImageSizeMb, SystemSetting.MaxMaxPostImageSizeMb,
+            ErrorMessage = "Укажите размер изображения от 1 до 100 МБ.")]
+        public int MaxPostImageSizeMb { get; set; } = SystemSetting.DefaultMaxPostImageSizeMb;
+
+        [Range(SystemSetting.MinMaxPostImagesPerStep, SystemSetting.MaxMaxPostImagesPerStep,
+            ErrorMessage = "Укажите количество изображений от 1 до 20.")]
+        public int MaxPostImagesPerStep { get; set; } = SystemSetting.DefaultMaxPostImagesPerStep;
+
+        public TerminologyMode TerminologyMode { get; set; } = TerminologyMode.GroupsTeachers;
+
+        public RegistrationMode RegistrationMode { get; set; } = RegistrationMode.Open;
+
+        [StringLength(SystemSetting.MaxRegistrationInviteCodeLength,
+            ErrorMessage = "Код приглашения — не длиннее {1} символов.")]
+        public string RegistrationInviteCode { get; set; } = string.Empty;
+    }
+}

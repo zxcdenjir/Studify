@@ -1,0 +1,18 @@
+.setup-muted {
+    color: var(--ink-500);
+    font-weight: 400;
+    font-size: .7em;
+}
+
+.setup-import-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 280px;
+    gap: 16px;
+    align-items: start;
+}
+
+@media (max-width: 860px) {
+    .setup-import-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

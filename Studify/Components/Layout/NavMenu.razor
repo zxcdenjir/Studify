@@ -1,0 +1,380 @@
+﻿@implements IDisposable
+
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.EntityFrameworkCore
+
+@inject NavigationManager NavigationManager
+@inject UserScopeService ScopeService
+@inject ApplicationDbContext DbContext
+@inject AuthenticationStateProvider AuthStateProvider
+@inject SystemSettingsService SettingsService
+@inject TerminologyService T
+
+<div class="brand">
+    <a class="brand-link" href="">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m2 8.5 10-4 10 4-10 4z"/>
+            <path d="M6 10.5V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-5.5"/>
+            <path d="M20 10v5"/>
+        </svg>
+        <span class="brand-text">
+            <strong>Studify</strong>
+        </span>
+    </a>
+</div>
+
+<nav class="side-nav">
+    <span class="nav-caption">Обучение</span>
+
+    <NavLink class="side-link" href="" Match="NavLinkMatch.All">
+        <Icon Name="home"/>
+        <span class="side-link-text">Главная</span>
+    </NavLink>
+
+    <AuthorizeView Roles="@StudentRole">
+        <NavLink class="side-link" href="tasks">
+            <Icon Name="tasks"/>
+            <span class="side-link-text">Задания</span>
+            @if (studentTodoCount > 0)
+            {
+                <span class="side-badge" title="@studentTodoCount к выполнению">@BadgeText(studentTodoCount)</span>
+            }
+        </NavLink>
+
+        <NavLink class="side-link" href="posts">
+            <Icon Name="post"/>
+            <span class="side-link-text">Предметы</span>
+        </NavLink>
+
+        <NavLink class="side-link" href="videos">
+            <Icon Name="video"/>
+            <span class="side-link-text">Видеоролики</span>
+        </NavLink>
+
+        <span class="nav-caption">Личное</span>
+
+        <NavLink class="side-link" href="cabinet">
+            <Icon Name="user"/>
+            <span class="side-link-text">Личный кабинет</span>
+        </NavLink>
+
+        <NavLink class="side-link" href="Account/Manage">
+            <Icon Name="lock"/>
+            <span class="side-link-text">Профиль и пароль</span>
+        </NavLink>
+    </AuthorizeView>
+
+    <AuthorizeView Roles="@StaffRoles">
+        <span class="nav-caption">Личное</span>
+
+        <NavLink class="side-link" href="cabinet">
+            <Icon Name="user"/>
+            <span class="side-link-text">Личный кабинет</span>
+        </NavLink>
+
+        <NavLink class="side-link" href="Account/Manage">
+            <Icon Name="lock"/>
+            <span class="side-link-text">Профиль и пароль</span>
+        </NavLink>
+
+        <span class="nav-caption">Преподавание</span>
+
+        <NavLink class="side-link" href="sections">
+            <Icon Name="grid"/>
+            <span class="side-link-text">Предметы</span>
+        </NavLink>
+
+        <NavLink class="side-link" href="tasks/manage">
+            <Icon Name="tasks"/>
+            <span class="side-link-text">Задания</span>
+        </NavLink>
+
+        <NavLink class="side-link" href="videos">
+            <Icon Name="video"/>
+            <span class="side-link-text">Видеоролики</span>
+        </NavLink>
+
+        <NavLink class="side-link" href="review">
+            <Icon Name="check"/>
+            <span class="side-link-text">Проверка работ</span>
+            @if (pendingReviewCount > 0)
+            {
+                <span class="side-badge" title="@pendingReviewCount ждут проверки">@BadgeText(pendingReviewCount)</span>
+            }
+        </NavLink>
+
+        <NavLink class="side-link" href="performance">
+            <Icon Name="chart"/>
+            <span class="side-link-text">Успеваемость</span>
+        </NavLink>
+
+        <AuthorizeView Roles="@AdminRole" Context="admin">
+            <span class="nav-caption">Администрирование</span>
+
+            <NavLink class="side-link" href="users">
+                <Icon Name="users"/>
+                <span class="side-link-text">Пользователи</span>
+            </NavLink>
+
+            <NavLink class="side-link" href="groups">
+                <Icon Name="users"/>
+                <span class="side-link-text">@T.S("Группы")</span>
+            </NavLink>
+
+            <NavLink class="side-link" href="audit">
+                <Icon Name="shield"/>
+                <span class="side-link-text">Журнал действий</span>
+            </NavLink>
+
+            <NavLink class="side-link" href="transfer">
+                <Icon Name="upload"/>
+                <span class="side-link-text">Импорт и экспорт</span>
+            </NavLink>
+
+            <NavLink class="side-link" href="settings">
+                <Icon Name="settings"/>
+                <span class="side-link-text">Настройки</span>
+            </NavLink>
+        </AuthorizeView>
+    </AuthorizeView>
+</nav>
+
+<div class="side-footer">
+    <AuthorizeView>
+        <Authorized>
+            <div class="side-user">
+                <span class="avatar">@Initial(context.User)</span>
+                <span class="side-user-info">
+                    <strong>@DisplayName(context.User)</strong>
+                    <small>@RoleLabel(context.User)</small>
+                </span>
+                <div class="side-actions">
+                    @ThemeToggle()
+                    <button type="button" class="icon-btn icon-btn-sm" data-logout-open
+                            title="Выйти" aria-label="Выйти" aria-haspopup="dialog">
+                        <Icon Name="logout" Class="icon-sm"/>
+                    </button>
+                </div>
+            </div>
+        </Authorized>
+        <NotAuthorized>
+            <div class="side-guest">
+                <p class="side-footer-note">Войдите, чтобы открыть материалы и задания.</p>
+                <div class="side-guest-actions">
+                    <a class="btn btn-primary btn-sm" href="Account/Login">Войти</a>
+                    @if (registrationMode != RegistrationMode.Closed)
+                    {
+                        <a class="btn btn-ghost btn-sm" href="Account/Register">Регистрация</a>
+                    }
+                </div>
+            </div>
+        </NotAuthorized>
+    </AuthorizeView>
+</div>
+
+<AuthorizeView>
+    <Authorized>
+        <dialog class="confirm-dialog" id="logout-dialog" aria-labelledby="logout-dialog-title">
+            <form action="Account/Logout" method="post" class="confirm-dialog-card">
+                <AntiforgeryToken/>
+                <input type="hidden" name="ReturnUrl" value="@currentUrl"/>
+                <span class="confirm-dialog-icon"><Icon Name="logout" Class="icon-sm"/></span>
+                <div class="confirm-dialog-body">
+                    <h2 id="logout-dialog-title">Выйти из аккаунта?</h2>
+                    <p>Чтобы вернуться, понадобится снова войти в систему.</p>
+                </div>
+                <div class="confirm-dialog-actions">
+                    <button type="button" class="btn btn-ghost" data-logout-close>Отмена</button>
+                    <button type="submit" class="btn btn-danger">Выйти</button>
+                </div>
+            </form>
+        </dialog>
+    </Authorized>
+</AuthorizeView>
+
+@code {
+    private const string StudentRole = ApplicationRoles.Student;
+    private const string AdminRole = ApplicationRoles.Administrator;
+    private static readonly string StaffRoles =
+        $"{ApplicationRoles.Administrator},{ApplicationRoles.Teacher}";
+
+    private string? currentUrl;
+    private int studentTodoCount;
+    private int pendingReviewCount;
+    private bool disposed;
+    private RegistrationMode registrationMode = RegistrationMode.Open;
+
+    // Переключение темы делает js/theme.js: он ставит data-theme на <html>
+    // и запоминает выбор в localStorage, поэтому кнопке не нужна интерактивность.
+    private static RenderFragment ThemeToggle() => @<button type="button"
+        class="icon-btn icon-btn-sm theme-toggle"
+        data-theme-toggle="theme"
+        title="Переключить тему"
+        aria-label="Переключить тему">
+        <Icon Name="moon" Class="icon-sm theme-icon theme-icon-to-dark"/>
+        <Icon Name="sun" Class="icon-sm theme-icon theme-icon-to-light"/>
+    </button>;
+
+    private static string BadgeText(int count) => count > 99 ? "99+" : count.ToString();
+
+    protected override void OnInitialized()
+    {
+        currentUrl = NavigationManager.ToBaseRelativePath(NavigationManager.Uri);
+        NavigationManager.LocationChanged += OnLocationChanged;
+        AuthStateProvider.AuthenticationStateChanged += OnAuthStateChanged;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadBadgesAsync();
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        currentUrl = NavigationManager.ToBaseRelativePath(e.Location);
+        await ReloadAsync();
+    }
+
+    private async void OnAuthStateChanged(Task<AuthenticationState> _)
+    {
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        try
+        {
+            await LoadBadgesAsync();
+            if (!disposed)
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (Exception)
+        {
+            // Меню не должно ломать страницу, если счётчик не удалось обновить.
+        }
+    }
+
+    private async Task LoadBadgesAsync()
+    {
+        try
+        {
+            try
+            {
+                registrationMode = (await SettingsService.GetAsync()).RegistrationMode;
+            }
+            catch (Exception)
+            {
+                // Если настройки недоступны, оставляем прежнее значение — меню не должно ломаться.
+            }
+
+            var scope = await ScopeService.GetAsync();
+            if (scope.IsStaff)
+            {
+                studentTodoCount = 0;
+                var query = DbContext.TaskSubmissions
+                    .AsNoTracking()
+                    .Where(submission => submission.Status == SubmissionStatus.Submitted);
+                if (!scope.IsAdmin)
+                {
+                    query = query.Where(submission => submission.CourseTask!.TeacherId == scope.UserId);
+                }
+
+                pendingReviewCount = await query.CountAsync();
+                return;
+            }
+
+            pendingReviewCount = 0;
+            if (scope.GroupId is not int groupId || string.IsNullOrEmpty(scope.UserId))
+            {
+                studentTodoCount = 0;
+                return;
+            }
+
+            var taskIds = await DbContext.TaskGroups
+                .AsNoTracking()
+                .Where(link => link.GroupId == groupId
+                    && link.IsOpen
+                    && (link.CourseTask!.Post == null
+                        || link.CourseTask.Post.Section!.VisibleToAllGroups
+                        || link.CourseTask.Post.Section.GroupVisibility.Any(groupLink => groupLink.GroupId == groupId)))
+                .Select(link => link.TaskId)
+                .ToListAsync();
+
+            if (taskIds.Count == 0)
+            {
+                studentTodoCount = 0;
+                return;
+            }
+
+            var userId = scope.UserId;
+            var submissions = await DbContext.TaskSubmissions
+                .AsNoTracking()
+                .Where(submission => submission.StudentId == userId && taskIds.Contains(submission.TaskId))
+                .Select(submission => new { submission.TaskId, submission.Status, submission.SubmittedAt, submission.Id })
+                .ToListAsync();
+
+            var latestByTask = submissions
+                .GroupBy(submission => submission.TaskId)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.OrderByDescending(item => item.SubmittedAt).ThenByDescending(item => item.Id).First().Status);
+
+            studentTodoCount = taskIds.Count(taskId =>
+                !latestByTask.TryGetValue(taskId, out var status)
+                || status == SubmissionStatus.NeedsRevision);
+        }
+        catch (Exception)
+        {
+            studentTodoCount = 0;
+            pendingReviewCount = 0;
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        NavigationManager.LocationChanged -= OnLocationChanged;
+        AuthStateProvider.AuthenticationStateChanged -= OnAuthStateChanged;
+    }
+
+    private static string DisplayName(ClaimsPrincipal user)
+    {
+        var name = user.Identity?.Name;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return "Пользователь";
+        }
+
+        var atIndex = name.IndexOf('@');
+        return atIndex > 0 ? name[..atIndex] : name;
+    }
+
+    private static string Initial(ClaimsPrincipal user)
+    {
+        var name = DisplayName(user);
+        return string.IsNullOrEmpty(name) ? "?" : char.ToUpperInvariant(name[0]).ToString();
+    }
+
+    private string RoleLabel(ClaimsPrincipal user)
+    {
+        if (user.IsInRole(ApplicationRoles.Administrator))
+        {
+            return T.S(ApplicationRoles.Administrator);
+        }
+
+        if (user.IsInRole(ApplicationRoles.Teacher))
+        {
+            return T.S(ApplicationRoles.Teacher);
+        }
+
+        if (user.IsInRole(ApplicationRoles.Student))
+        {
+            return T.S(ApplicationRoles.Student);
+        }
+
+        return "Пользователь";
+    }
+}

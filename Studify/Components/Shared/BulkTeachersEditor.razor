@@ -1,0 +1,212 @@
+@using System.Text
+@using Microsoft.AspNetCore.Components.Forms
+
+@inject BulkOnboardingService Onboarding
+@inject TerminologyService T
+
+<div class="bulk-editor">
+    <div class="field">
+        <label for="@inputId" class="form-label">@T.S("Список преподавателей")</label>
+        <textarea id="@inputId"
+                  class="form-control bulk-textarea"
+                  rows="6"
+                  spellcheck="false"
+                  autocomplete="off"
+                  @bind="RawText"
+                  @bind:event="oninput"
+                  placeholder="Иванов Иван Иванович; ivanov@example.ru; Пароль123!"></textarea>
+        <div class="form-text">
+            @T.S("Одна строка — один преподаватель:") <strong>@T.S("ФИО; Email; пароль")</strong>.
+            @T.S("Пароль можно не указывать — тогда он будет сгенерирован. Можно вставить несколько строк из Excel.")
+        </div>
+    </div>
+
+    @if (previewRows.Count > 0)
+    {
+        <div class="bulk-preview-head">
+            <span class="chip chip-plain">Распознано строк: @previewRows.Count</span>
+            @if (previewErrors > 0)
+            {
+                <span class="chip tone-rose">Ошибок в строках: @previewErrors</span>
+            }
+            @if (previewWithoutPassword > 0)
+            {
+                <span class="chip tone-amber">Без пароля: @previewWithoutPassword</span>
+            }
+        </div>
+        <div class="bulk-preview-wrap surface">
+            <table class="bulk-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Строка</th>
+                        <th scope="col">ФИО</th>
+                        <th scope="col">Email</th>
+                        <th scope="col">Пароль</th>
+                        <th scope="col">Проверка</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in previewRows.Take(100))
+                    {
+                        <tr class="@(row.Error is null ? null : "is-error")">
+                            <td class="bulk-number">@row.LineNumber</td>
+                            <td>@row.FullName</td>
+                            <td>@row.Email</td>
+                            <td>@(row.Password is null ? "будет сгенерирован" : "задан")</td>
+                            <td>
+                                @if (row.Error is null)
+                                {
+                                    <span class="chip tone-mint">ок</span>
+                                }
+                                else
+                                {
+                                    <span class="chip tone-rose">@row.Error</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (previewRows.Count > 100)
+            {
+                <p class="bulk-preview-more">Показаны первые 100 строк, всего — @previewRows.Count.</p>
+            }
+        </div>
+    }
+
+    <div class="bulk-actions">
+        <button type="button" class="btn btn-primary" disabled="@isSaving" @onclick="CreateAsync">
+            @(isSaving ? "Создаём…" : T.S("Создать преподавателей"))
+        </button>
+        @if (result is not null)
+        {
+            <span class="chip tone-mint">Создано: @result.Created</span>
+            @if (result.Skipped > 0)
+            {
+                <span class="chip tone-slate">Пропущено: @result.Skipped</span>
+            }
+            @if (result.Errors > 0)
+            {
+                <span class="chip tone-rose">Ошибок: @result.Errors</span>
+            }
+        }
+    </div>
+
+    @if (result is not null)
+    {
+        @if (result.Credentials.Count > 0)
+        {
+            <div class="alert alert-success mt-3" role="status">
+                @T.S($"Создано преподавателей: {result.Created}. Сохраните или передайте пароли — после обновления страницы они больше не отобразятся.")
+            </div>
+            <div class="bulk-preview-wrap surface">
+                <div class="bulk-credentials-head">
+                    <strong>Логины и пароли</strong>
+                    <a class="btn btn-ghost btn-sm" href="@CredentialsCsvUrl" download="teachers-credentials.csv">
+                        <Icon Name="download" Class="icon-sm"/> Скачать CSV
+                    </a>
+                </div>
+                <table class="bulk-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">ФИО</th>
+                            <th scope="col">Email</th>
+                            <th scope="col">Пароль</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var credential in result.Credentials)
+                        {
+                            <tr>
+                                <td>@credential.FullName</td>
+                                <td>@credential.Email</td>
+                                <td><code>@credential.Password</code></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        @if (result.Messages.Count > 0)
+        {
+            <ul class="bulk-messages" role="status">
+                @foreach (var message in result.Messages.Take(50))
+                {
+                    <li>@T.S(message)</li>
+                }
+            </ul>
+            @if (result.Messages.Count > 50)
+            {
+                <p class="form-text">Показаны первые 50 сообщений из @result.Messages.Count.</p>
+            }
+        }
+    }
+</div>
+
+@code {
+    private readonly string inputId = $"BulkTeachers-{Guid.NewGuid():N}"[..24];
+    private string rawText = string.Empty;
+    private List<BulkTeacherPreviewRow> previewRows = [];
+    private BulkTeacherCreationResult? result;
+    private bool isSaving;
+
+    private string RawText
+    {
+        get => rawText;
+        set
+        {
+            rawText = value ?? string.Empty;
+            previewRows = Onboarding.ParseTeachers(rawText);
+            result = null;
+        }
+    }
+
+    private int previewErrors => previewRows.Count(row => row.Error is not null);
+    private int previewWithoutPassword => previewRows.Count(row => row.Error is null && row.Password is null);
+
+    private async Task CreateAsync()
+    {
+        if (isSaving)
+        {
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            result = await Onboarding.CreateTeachersAsync(rawText);
+            // Оставляем введённый текст, чтобы можно было исправить ошибочные строки.
+            previewRows = Onboarding.ParseTeachers(rawText);
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private string CredentialsCsvUrl
+    {
+        get
+        {
+            if (result is null || result.Credentials.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var builder = new StringBuilder("\uFEFFФИО;Email;Пароль\r\n");
+            foreach (var credential in result.Credentials)
+            {
+                builder.Append(Csv(credential.FullName)).Append(';')
+                    .Append(Csv(credential.Email)).Append(';')
+                    .Append(Csv(credential.Password)).Append("\r\n");
+            }
+
+            return "data:text/csv;charset=utf-8," + Uri.EscapeDataString(builder.ToString());
+        }
+    }
+
+    private static string Csv(string value) =>
+        value.Contains(';') || value.Contains('"') || value.Contains('\n') || value.Contains('\r')
+            ? $"\"{value.Replace("\"", "\"\"")}\""
+            : value;
+}

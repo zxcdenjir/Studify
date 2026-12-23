@@ -1,0 +1,21 @@
+﻿@inject NavigationManager NavigationManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+
+        if (authState.User.Identity?.IsAuthenticated == true)
+        {
+            // Пользователь вошёл, но роль не подходит: отправляем на понятную страницу отказа,
+            // а не обратно на форму входа.
+            NavigationManager.NavigateTo("Account/AccessDenied", forceLoad: true);
+            return;
+        }
+
+        NavigationManager.NavigateTo(
+            $"Account/Login?returnUrl={Uri.EscapeDataString(NavigationManager.Uri)}",
+            forceLoad: true);
+    }
+}

@@ -1,0 +1,45 @@
+@inject TerminologyService T
+
+<fieldset class="transfer-fieldset">
+    <legend>Режим импорта</legend>
+    <p class="transfer-mode-lead">@T.S("Выберите, как поступить с записями, которые уже есть в базе.")</p>
+    <div class="transfer-mode-options">
+        <label class="form-check transfer-mode-option">
+            <input class="form-check-input" type="radio" name="mode" value="0" checked/>
+            <span class="form-check-label">
+                <strong>Дополнить — только добавить недостающее</strong>
+                <small>@T.S("Новые записи из архива создаются, а уже существующие с теми же ключами пропускаются без изменений. Подходит для безопасного переноса в заполненную базу.")</small>
+                <span class="transfer-mode-example">
+                    <strong>Пример:</strong> @T.S("в базе уже есть группа «10А» и предмет «Математика» — они останутся как есть, а новые пользователи, темы и задания из архива добавятся.")
+                </span>
+            </span>
+        </label>
+        <label class="form-check transfer-mode-option">
+            <input class="form-check-input" type="radio" name="mode" value="1"/>
+            <span class="form-check-label">
+                <strong>Обновить по ключам — заменить совпадающие записи</strong>
+                <small>@T.S("Новые записи создаются, а найденные по ключам обновляются данными из архива: ФИО и привязка к группе, описание предмета, шаги темы, сроки и вложения задания, оценка и отзыв сдачи. Пароли меняются только при отмеченном переносе хэшей.")</small>
+                <span class="transfer-mode-example">
+                    <strong>Пример:</strong> @T.S("у предмета «Математика» изменилось описание, а у задания «Домашняя работа» — срок и вложение. После импорта они обновятся в базе, дубликаты не создадутся.")
+                </span>
+            </span>
+        </label>
+        <label class="form-check transfer-mode-option">
+            <input class="form-check-input" type="radio" name="mode" value="2"/>
+            <span class="form-check-label">
+                <strong>Заменить содержимое выбранных разделов — удалить старое и загрузить архив</strong>
+                <small>@T.S("Сначала удаляются все текущие записи выбранных разделов (сдачи, задания, видео, темы, предметы) вместе с файлами, затем загружаются данные из архива. Пользователи и группы не удаляются, а обновляются по ключам. Если заменяются предметы, дополнительно отметьте разделы «Темы, шаги и изображения» и «Видеоролики».")</small>
+                <span class="transfer-mode-example">
+                    <strong>Пример:</strong> @T.S("выбраны «Темы, шаги и изображения» — старые темы и картинки удаляются, вместо них встают темы из архива; пользователи и группы остаются на месте.")
+                </span>
+            </span>
+        </label>
+    </div>
+    <label class="form-check transfer-confirm">
+        <input class="form-check-input" type="checkbox" name="confirmReplace" value="true"/>
+        <span class="form-check-label">
+            <strong>@T.S("Подтверждаю замену выбранных разделов")</strong>
+            <small>@T.S("Старые записи и файлы выбранных разделов будут удалены без возможности отмены.")</small>
+        </span>
+    </label>
+</fieldset>

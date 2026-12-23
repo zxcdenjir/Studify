@@ -1,0 +1,929 @@
+@page "/performance/students/{StudentId}"
+@attribute [Authorize(Policy = ApplicationPolicies.StaffOnly)]
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject UserScopeService ScopeService
+@inject StudentJournalService JournalService
+@inject ILogger<StudentPerformance> Logger
+@inject TerminologyService T
+
+<PageTitle>@(student is null ? T.S("Успеваемость студента") : $"Успеваемость: {student.FullName}") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>@T.S("Успеваемость студента")</span>
+        <h1 class="page-title">@(student is null || string.IsNullOrWhiteSpace(student.FullName) ? T.S("Студент") : student.FullName)</h1>
+        @if (student is not null && !notStudent && !accessDenied)
+        {
+            <div class="sp-head-chips">
+                <span class="chip @(hasGroup ? "tone-brand" : "tone-slate")">
+                    <Icon Name="users" Class="icon-sm"/> @groupName
+                </span>
+                @if (scope.IsAdmin)
+                {
+                    <span class="chip tone-mint"><span class="dot"></span>Администратор</span>
+                }
+                else
+                {
+                    <span class="chip chip-plain"><span class="dot"></span>Ваши задания</span>
+                }
+            </div>
+        }
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="performance">
+            <span class="icon-back"><Icon Name="arrow-right" Class="icon-sm"/></span> К успеваемости
+        </a>
+        @if (student is not null && !notStudent && !accessDenied)
+        {
+            <a class="btn btn-ghost" href="@ExportUrl">
+                <Icon Name="download" Class="icon-sm"/> Экспорт CSV
+            </a>
+            <a class="btn btn-ghost" href="review?group=@Uri.EscapeDataString(groupName)">
+                <Icon Name="check" Class="icon-sm"/> @T.S("Сдачи группы")
+            </a>
+        }
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="@T.S("Загружаем успеваемость студента")"/>
+}
+else if (loadFailed)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Не удалось загрузить данные</h3>
+        <p>Сервер не ответил. Обновите страницу и попробуйте ещё раз.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="performance/students/@Uri.EscapeDataString(StudentId)">Повторить</a>
+    </div>
+}
+else if (notFound)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="user"/>
+        <h3>Пользователь не найден</h3>
+        <p>Возможно, запись была удалена. Вернитесь к списку успеваемости.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="performance">К успеваемости</a>
+    </div>
+}
+else if (notStudent)
+{
+    <div class="empty-state surface">
+        <Icon Name="user"/>
+        <h3>@T.S("Пользователь не является студентом")</h3>
+        <p>@T.S("Журнал успеваемости строится только для студентов с назначенными групповыми заданиями.")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="performance">К успеваемости</a>
+    </div>
+}
+else if (accessDenied)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="lock"/>
+        <h3>@T.S("Нет доступа к успеваемости студента")</h3>
+        <p>@T.S("Преподаватель видит успеваемость только тех студентов, которые сдавали работы по его заданиям или учатся в группах его заданий.")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="performance">К успеваемости</a>
+    </div>
+}
+else if (!hasGroup)
+{
+    <div class="empty-state surface">
+        <Icon Name="users"/>
+        <h3>@T.S("Студент не привязан к группе")</h3>
+        <p>@T.S("Задания и дедлайны назначаются учебной группе. Назначьте группу в карточке пользователя, чтобы увидеть журнал.")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="performance">К успеваемости</a>
+    </div>
+}
+else if (fullData.IsEmpty)
+{
+    <div class="empty-state surface">
+        <Icon Name="book"/>
+        <h3>@T.S("Заданий для студента пока нет")</h3>
+        <p>@T.S("В вашей выборке нет заданий, назначенных группе студента, или предметы с заданиями скрыты от этой группы.")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="performance">К успеваемости</a>
+    </div>
+}
+else
+{
+    <form class="sp-filters surface surface-pad" method="get" action="performance/students/@Uri.EscapeDataString(StudentId)">
+        <div class="sp-filter-field">
+            <label for="SpSubjectFilter" class="form-label">Предмет</label>
+            <select id="SpSubjectFilter" name="subject" class="form-select form-select-sm" data-auto-submit>
+                <option value="" selected="@(EffectiveSubjectId is null)">Все предметы</option>
+                @if (hasNoSubject)
+                {
+                    <option value="0" selected="@(EffectiveSubjectId == 0)">Без предмета</option>
+                }
+                @foreach (var subject in subjectOptions)
+                {
+                    <option value="@subject.Id" selected="@(EffectiveSubjectId == subject.Id)">@subject.Title</option>
+                }
+            </select>
+        </div>
+        <div class="sp-filter-field">
+            <label for="SpTaskFilter" class="form-label">Задание</label>
+            <select id="SpTaskFilter" name="task" class="form-select form-select-sm" data-auto-submit>
+                <option value="" selected="@(EffectiveTaskId is null)">Все задания</option>
+                @foreach (var task in taskOptions)
+                {
+                    <option value="@task.Id" selected="@(EffectiveTaskId == task.Id)">@task.Title</option>
+                }
+            </select>
+        </div>
+        <div class="sp-filter-field">
+            <label for="SpStatusFilter" class="form-label">Статус</label>
+            <select id="SpStatusFilter" name="status" class="form-select form-select-sm" data-auto-submit>
+                <option value="" selected="@(EffectiveStatus is null)">Все статусы</option>
+                <option value="none" selected="@(EffectiveStatus == "none")">Не сдано</option>
+                <option value="submitted" selected="@(EffectiveStatus == "submitted")">На проверке</option>
+                <option value="reviewed" selected="@(EffectiveStatus == "reviewed")">Проверено</option>
+                <option value="revision" selected="@(EffectiveStatus == "revision")">На доработке</option>
+            </select>
+        </div>
+        <div class="sp-filter-field">
+            <label for="SpPeriodFilter" class="form-label">Период</label>
+            <select id="SpPeriodFilter" name="period" class="form-select form-select-sm" data-auto-submit>
+                <option value="" selected="@(EffectivePeriod is null)">За всё время</option>
+                <option value="30" selected="@(EffectivePeriod == 30)">За 30 дней</option>
+                <option value="90" selected="@(EffectivePeriod == 90)">За 90 дней</option>
+            </select>
+        </div>
+        @if (HasFilters)
+        {
+            <div class="sp-filter-actions">
+                <a class="btn btn-ghost btn-sm" href="performance/students/@Uri.EscapeDataString(StudentId)">Сбросить</a>
+            </div>
+        }
+    </form>
+
+    @if (filteredEntries.Count == 0)
+    {
+        <div class="empty-state surface">
+            <Icon Name="search"/>
+            <h3>По выбранным фильтрам записей нет</h3>
+            <p>Попробуйте изменить предмет, задание, статус или период.</p>
+            <a class="btn btn-ghost btn-sm mt-3" href="performance/students/@Uri.EscapeDataString(StudentId)">Сбросить фильтры</a>
+        </div>
+    }
+    else
+    {
+        <div class="sp-kpi">
+            <article class="sp-kpi-card surface">
+                <span class="sp-kpi-label">Всего заданий</span>
+                <strong class="sp-kpi-value">@filteredData.Total</strong>
+                <small>сдано @filteredData.Submitted из @filteredData.Total</small>
+            </article>
+            <article class="sp-kpi-card surface">
+                <span class="sp-kpi-label">Проверено</span>
+                <strong class="sp-kpi-value">@filteredData.Reviewed</strong>
+                <small>из @filteredData.Submitted сданных</small>
+            </article>
+            <article class="sp-kpi-card surface">
+                <span class="sp-kpi-label">На проверке</span>
+                <strong class="sp-kpi-value">@filteredData.Pending</strong>
+                <small>ждут оценки</small>
+            </article>
+            <article class="sp-kpi-card surface">
+                <span class="sp-kpi-label">На доработке</span>
+                <strong class="sp-kpi-value">@filteredData.Revision</strong>
+                <small>можно отправить снова</small>
+            </article>
+            <article class="sp-kpi-card sp-kpi-average surface">
+                <span class="sp-kpi-label">Средний балл</span>
+                @if (filteredData.Average is { } average)
+                {
+                    <strong class="sp-kpi-value sp-kpi-value-sm @GradeMath.Tone(average)">
+                        @GradeMath.PercentLabel(average) · @GradeMath.ScoreLabel(average)
+                    </strong>
+                    <small>проверенных работ: @average.Count</small>
+                }
+                else
+                {
+                    <strong class="sp-kpi-value sp-kpi-value-sm is-empty">—</strong>
+                    <small>проверенных работ пока нет</small>
+                }
+            </article>
+        </div>
+
+        @if (HasFilters)
+        {
+            <p class="sp-filter-note">
+                <Icon Name="filter" Class="icon-sm"/> Показатели рассчитаны по выбранным фильтрам.
+                Найдено заданий: @filteredEntries.Count из @fullEntries.Count.
+            </p>
+        }
+
+        <div class="sp-overview">
+            <section class="surface surface-pad">
+                <div class="section-head">
+                    <h2>Успеваемость по предметам</h2>
+                    <span class="side-label">@filteredData.Subjects.Count предм.</span>
+                </div>
+
+                <div class="sp-subject-grid">
+                    @foreach (var subject in filteredData.Subjects)
+                    {
+                        <article class="sp-subject-card">
+                            <div class="sp-subject-head">
+                                <span class="sp-subject-icon"><Icon Name="@SectionIcons.Resolve(subject.Icon)" Class="icon-sm"/></span>
+                                <div class="sp-subject-title">
+                                    <strong>@subject.Title</strong>
+                                    <small>Сдано @subject.Submitted из @subject.Total · проверено @subject.Reviewed</small>
+                                </div>
+                                @if (subject.Average is { } subjectAverage)
+                                {
+                                    <span class="chip @GradeMath.Tone(subjectAverage)">
+                                        @GradeMath.PercentLabel(subjectAverage) · @GradeMath.ScoreLabel(subjectAverage)
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="chip tone-slate">Нет оценок</span>
+                                }
+                            </div>
+                            <div class="sp-progress" role="progressbar" aria-valuenow="@GradeMath.PercentInt(subject.Average)"
+                                 aria-valuemin="0" aria-valuemax="100" aria-label="Средний балл по предмету @subject.Title">
+                                <span style="width: @GradeMath.PercentWidth(subject.Average)"></span>
+                            </div>
+                            <div class="sp-subject-meta">
+                                <span>На проверке: @subject.Pending</span>
+                                <span>На доработке: @subject.Revision</span>
+                                <span>Не сдано: @subject.Entries.Count(entry => entry.Status is null)</span>
+                            </div>
+                        </article>
+                    }
+                </div>
+            </section>
+
+            <section class="surface surface-pad">
+                <div class="section-head">
+                    <h2>Распределение оценок</h2>
+                    <span class="side-label">@filteredEntries.Count работ</span>
+                </div>
+
+                <ul class="sp-bars">
+                    @foreach (var bar in distribution)
+                    {
+                        <li class="sp-bar">
+                            <div class="sp-bar-head">
+                                <span>@bar.Label</span>
+                                <strong>@bar.Count <small>· @bar.Percent%</small></strong>
+                            </div>
+                            <div class="sp-bar-track" role="progressbar" aria-valuenow="@bar.Percent"
+                                 aria-valuemin="0" aria-valuemax="100" aria-label="@bar.Label">
+                                <span class="sp-bar-fill @bar.Tone" style="width: @bar.Percent%"></span>
+                            </div>
+                        </li>
+                    }
+                </ul>
+                <p class="sp-hint">Процент считается от суммы баллов к сумме максимумов. «Без оценки» — нет проверенной работы.</p>
+            </section>
+        </div>
+
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>Электронный журнал</h2>
+                <span class="side-label">@filteredEntries.Count из @fullEntries.Count</span>
+            </div>
+
+            <div class="sp-journal">
+                @foreach (var subject in filteredData.Subjects)
+                {
+                    <section class="sp-journal-subject">
+                        <header class="sp-journal-head">
+                            <span class="sp-subject-icon"><Icon Name="@SectionIcons.Resolve(subject.Icon)" Class="icon-sm"/></span>
+                            <div class="sp-subject-title">
+                                <strong>@subject.Title</strong>
+                                <small>Сдано @subject.Submitted из @subject.Total · проверено @subject.Reviewed</small>
+                            </div>
+                            @if (subject.Average is { } journalAverage)
+                            {
+                                <span class="chip @GradeMath.Tone(journalAverage)">
+                                    @GradeMath.PercentLabel(journalAverage) · @GradeMath.ScoreLabel(journalAverage)
+                                </span>
+                            }
+                            else
+                            {
+                                <span class="chip tone-slate">Нет оценок</span>
+                            }
+                            <div class="sp-progress" role="progressbar" aria-valuenow="@GradeMath.PercentInt(subject.Average)"
+                                 aria-valuemin="0" aria-valuemax="100" aria-label="Средний балл по предмету @subject.Title">
+                                <span style="width: @GradeMath.PercentWidth(subject.Average)"></span>
+                            </div>
+                        </header>
+
+                        <div class="sp-journal-scroll" tabindex="0" role="region" aria-label="Журнал по предмету @subject.Title">
+                            <table class="sp-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Тема / задание</th>
+                                        <th scope="col">Тип</th>
+                                        <th scope="col">Дедлайн</th>
+                                        <th scope="col">Сдача</th>
+                                        <th scope="col">Статус</th>
+                                        <th scope="col">Оценка</th>
+                                        <th scope="col">%</th>
+                                        <th scope="col">Комментарий</th>
+                                        <th scope="col">Проверка</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var topic in subject.Entries.GroupBy(entry => entry.TopicTitle))
+                                    {
+                                        <tr class="sp-topic-row">
+                                            <th colspan="9" scope="colgroup">
+                                                <Icon Name="@(topic.Key is null ? "tasks" : "post")" Class="icon-sm"/>
+                                                <span>@(topic.Key ?? "Задания без темы")</span>
+                                            </th>
+                                        </tr>
+
+                                        @foreach (var entry in topic)
+                                        {
+                                            var percent = entry.Percent;
+                                            var latest = latestByTask.GetValueOrDefault(entry.TaskId);
+                                            <tr class="sp-row @(entry.CanSubmit ? "is-actionable" : null)">
+                                                <th scope="row" class="sp-task-cell">
+                                                    <span class="sp-task-name">@entry.TaskTitle</span>
+                                                    @if (entry.IsAfterRevision && entry.IsSubmitted)
+                                                    {
+                                                        <span class="sp-revision">После доработки</span>
+                                                    }
+                                                </th>
+                                                <td data-label="Тип">
+                                                    <span class="sp-kind @(entry.Kind == CourseTaskKind.PracticalWork ? "is-practical" : null)"
+                                                          title="@KindLabel(entry.Kind)">
+                                                        @KindShort(entry.Kind)
+                                                    </span>
+                                                </td>
+                                                <td data-label="Дедлайн" class="sp-date @(entry.IsOverdue && entry.Status != SubmissionStatus.Reviewed ? "is-overdue" : null)">
+                                                    @(entry.Deadline is { } deadline
+                                                        ? deadline.ToLocalTime().ToString("d MMM, HH:mm", Ru)
+                                                        : "—")
+                                                </td>
+                                                <td data-label="Сдача" class="sp-date">
+                                                    @(entry.SubmittedAt is { } submittedAt
+                                                        ? submittedAt.ToLocalTime().ToString("d MMM yyyy", Ru)
+                                                        : "—")
+                                                </td>
+                                                <td data-label="Статус">
+                                                    <span class="chip @StatusTone(entry.Status)">
+                                                        <span class="dot"></span>@StatusLabel(entry.Status)
+                                                    </span>
+                                                </td>
+                                                <td data-label="Оценка" class="sp-score">
+                                                    @(entry.HasScore ? $"{entry.Score} / {entry.MaxScore}" : "—")
+                                                </td>
+                                                <td data-label="%" class="sp-percent @PercentClass(percent)">
+                                                    @(percent is { } value ? $"{value.ToString("0", Ru)}%" : "—")
+                                                </td>
+                                                <td data-label="Комментарий" class="sp-comment">
+                                                    @CommentText(latest)
+                                                </td>
+                                                <td data-label="Проверка">
+                                                    @if (latest is not null)
+                                                    {
+                                                        <a class="btn btn-ghost btn-sm sp-review-link" href="review/@latest.Id">
+                                                            @(latest.Status == SubmissionStatus.Submitted ? "Проверить" : "Открыть")
+                                                        </a>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="sp-muted">—</span>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    }
+                                </tbody>
+                                <tfoot>
+                                    <tr>
+                                        <th scope="row">Итого по предмету</th>
+                                        <td colspan="3" class="sp-total-text">Сдано @subject.Submitted из @subject.Total</td>
+                                        <td class="sp-total-text">Проверено @subject.Reviewed</td>
+                                        <td colspan="4">
+                                            @if (subject.Average is { } totalAverage)
+                                            {
+                                                <span class="sp-total-avg">@GradeMath.PercentLabel(totalAverage) · @GradeMath.ScoreLabel(totalAverage)</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="sp-total-avg is-empty">Нет оценок</span>
+                                            }
+                                        </td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    </section>
+                }
+            </div>
+        </section>
+
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>История попыток</h2>
+                <span class="side-label">@filteredAttempts.Count</span>
+            </div>
+
+            @if (filteredAttempts.Count == 0)
+            {
+                <div class="empty-state sp-compact-empty">
+                    <Icon Name="upload"/>
+                    <h3>Попыток пока нет</h3>
+                    <p>@(HasFilters ? T.S("По выбранным фильтрам сдач нет — измените условия или сбросьте фильтры.") : T.S("Студент ещё не отправлял работы."))</p>
+                    @if (HasFilters)
+                    {
+                        <a class="btn btn-ghost btn-sm mt-3" href="performance/students/@Uri.EscapeDataString(StudentId)">Сбросить фильтры</a>
+                    }
+                </div>
+            }
+            else
+            {
+                <ol class="sp-history">
+                    @foreach (var item in filteredAttempts)
+                    {
+                        var attempt = item.Attempt;
+                        <li class="sp-history-item @(attempt.IsAfterRevision ? "is-revision" : null)">
+                            <div class="sp-history-head">
+                                <div class="sp-history-title">
+                                    <strong>@attempt.TaskTitle</strong>
+                                    <small>@item.SubjectTitle@(item.TopicTitle is { } topic ? $" · {topic}" : "")</small>
+                                </div>
+                                <div class="sp-history-chips">
+                                    <span class="chip @(attempt.Kind == CourseTaskKind.PracticalWork ? "tone-brand" : "chip-plain")">@KindLabel(attempt.Kind)</span>
+                                    <span class="chip @StatusTone(attempt.Status)">
+                                        <span class="dot"></span>@StatusLabel(attempt.Status)
+                                    </span>
+                                    @if (attempt.IsAfterRevision)
+                                    {
+                                        <span class="chip tone-brand"><span class="dot"></span>После доработки</span>
+                                    }
+                                </div>
+                                <span class="sp-history-date">
+                                    @attempt.SubmittedAt.ToLocalTime().ToString("d MMM yyyy, HH:mm", Ru)
+                                </span>
+                            </div>
+
+                            <div class="sp-history-meta">
+                                <a class="file-chip file-chip-accent" href="tasks/@attempt.TaskId/submissions/@attempt.Id/file"
+                                   title="Скачать «@attempt.FileName»">
+                                    <Icon Name="paperclip" Class="icon-sm"/>
+                                    <span class="file-name">@attempt.FileName</span>
+                                    <span class="file-size">@SizeLabel(attempt.SizeBytes)</span>
+                                    <span class="file-chip-caption">Скачать работу</span>
+                                </a>
+                                @if (attempt.Score is { } attemptScore)
+                                {
+                                    <span class="chip @(attempt.Status == SubmissionStatus.Reviewed ? "tone-mint" : "tone-amber")">
+                                        Оценка @attemptScore из @attempt.MaxScore
+                                    </span>
+                                }
+                                @if (attempt.ReviewedAt is { } reviewedAt)
+                                {
+                                    <span class="sp-history-reviewed">проверено @reviewedAt.ToLocalTime().ToString("d MMM yyyy, HH:mm", Ru)</span>
+                                }
+                                <a class="btn btn-ghost btn-sm sp-history-link" href="review/@attempt.Id">
+                                    Открыть проверку <Icon Name="arrow-right" Class="icon-sm"/>
+                                </a>
+                            </div>
+
+                            @if (!string.IsNullOrWhiteSpace(attempt.Comment))
+                            {
+                                <div class="sp-history-comment">
+                                    <span class="submission-feedback-label">@T.S("Комментарий студента")</span>
+                                    <p>@attempt.Comment</p>
+                                </div>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(attempt.Feedback))
+                            {
+                                <div class="sp-history-comment">
+                                    <span class="submission-feedback-label">@T.S("Комментарий преподавателя")</span>
+                                    <p>@attempt.Feedback</p>
+                                </div>
+                            }
+                        </li>
+                    }
+                </ol>
+            }
+        </section>
+    }
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter] public string StudentId { get; set; } = string.Empty;
+
+    [SupplyParameterFromQuery(Name = "subject")] public string? SubjectFilter { get; set; }
+    [SupplyParameterFromQuery(Name = "task")] public string? TaskFilter { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? StatusFilter { get; set; }
+    [SupplyParameterFromQuery(Name = "period")] public string? PeriodFilter { get; set; }
+
+    private UserScope scope = UserScope.Anonymous;
+    private ApplicationUser? student;
+    private string groupName = string.Empty;
+    private bool hasGroup;
+    private bool isLoading = true;
+    private bool loadFailed;
+    private bool notFound;
+    private bool notStudent;
+    private bool accessDenied;
+
+    private StudentJournalData fullData = StudentJournalData.Empty;
+    private StudentJournalData filteredData = StudentJournalData.Empty;
+    private List<JournalEntry> fullEntries = [];
+    private List<JournalEntry> filteredEntries = [];
+    private List<SubjectOption> subjectOptions = [];
+    private List<TaskOption> taskOptions = [];
+    private List<AttemptRow> attemptRows = [];
+    private List<HistoryItem> filteredAttempts = [];
+    private Dictionary<int, AttemptRow> latestByTask = [];
+    private List<DistributionBar> distribution = [];
+    private bool hasNoSubject;
+
+    private int? FilterSubjectId =>
+        int.TryParse(SubjectFilter, out var value) && value >= 0 ? value : null;
+
+    private int? EffectiveSubjectId
+    {
+        get
+        {
+            if (FilterSubjectId is not int value)
+            {
+                return null;
+            }
+
+            if (value == 0)
+            {
+                return hasNoSubject ? 0 : null;
+            }
+
+            return subjectOptions.Any(subject => subject.Id == value) ? value : null;
+        }
+    }
+
+    private int? EffectiveTaskId =>
+        int.TryParse(TaskFilter, out var value) && taskOptions.Any(task => task.Id == value)
+            ? value
+            : null;
+
+    private string? EffectiveStatus
+    {
+        get
+        {
+            var normalized = StatusFilter?.Trim().ToLowerInvariant();
+            return normalized is "none" or "submitted" or "reviewed" or "revision"
+                ? normalized
+                : null;
+        }
+    }
+
+    private int? EffectivePeriod
+    {
+        get
+        {
+            var normalized = PeriodFilter?.Trim();
+            return normalized is "30" or "90" ? int.Parse(normalized, CultureInfo.InvariantCulture) : null;
+        }
+    }
+
+    private bool HasFilters =>
+        EffectiveSubjectId is not null
+        || EffectiveTaskId is not null
+        || EffectiveStatus is not null
+        || EffectivePeriod is not null;
+
+    private string ExportUrl
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (EffectiveSubjectId is int subjectId)
+            {
+                parts.Add($"subject={subjectId}");
+            }
+
+            if (EffectiveTaskId is int taskId)
+            {
+                parts.Add($"task={taskId}");
+            }
+
+            if (EffectiveStatus is string status)
+            {
+                parts.Add($"status={Uri.EscapeDataString(status)}");
+            }
+
+            if (EffectivePeriod is int period)
+            {
+                parts.Add($"period={period}");
+            }
+
+            var baseUrl = $"performance/students/{Uri.EscapeDataString(StudentId)}/export.csv";
+            return parts.Count == 0 ? baseUrl : $"{baseUrl}?{string.Join("&", parts)}";
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        isLoading = true;
+        loadFailed = false;
+        notFound = false;
+        notStudent = false;
+        accessDenied = false;
+
+        try
+        {
+            scope = await ScopeService.GetAsync();
+            if (string.IsNullOrEmpty(scope.UserId) || !scope.IsStaff)
+            {
+                accessDenied = true;
+                return;
+            }
+
+            student = await DbContext.Users
+                .AsNoTracking()
+                .Include(user => user.Group)
+                .FirstOrDefaultAsync(user => user.Id == StudentId);
+
+            if (student is null)
+            {
+                notFound = true;
+                return;
+            }
+
+            if (!await UserManager.IsInRoleAsync(student, ApplicationRoles.Student))
+            {
+                notStudent = true;
+                return;
+            }
+
+            hasGroup = student.GroupId is not null;
+            groupName = student.Group?.Name ?? T.S("Без группы");
+
+            if (!await JournalService.CanStaffViewStudentAsync(scope, student.Id, student.GroupId))
+            {
+                accessDenied = true;
+                return;
+            }
+
+            fullData = await JournalService.LoadAsync(
+                student.Id,
+                student.GroupId,
+                scope.IsAdmin ? null : scope.UserId);
+            fullEntries = fullData.Entries.ToList();
+
+            subjectOptions = fullEntries
+                .Where(entry => entry.SubjectId is not null)
+                .GroupBy(entry => entry.SubjectId!.Value)
+                .Select(group =>
+                {
+                    var first = group.First();
+                    return new SubjectOption(group.Key, first.SubjectTitle ?? "Без названия");
+                })
+                .OrderBy(subject => subject.Title, StringComparer.CurrentCulture)
+                .ToList();
+            hasNoSubject = fullEntries.Any(entry => entry.SubjectId is null);
+            taskOptions = fullEntries
+                .GroupBy(entry => entry.TaskId)
+                .Select(group => new TaskOption(group.Key, group.First().TaskTitle))
+                .OrderBy(task => task.Title, StringComparer.CurrentCulture)
+                .ThenBy(task => task.Id)
+                .ToList();
+
+            if (fullEntries.Count == 0)
+            {
+                return;
+            }
+
+            var taskIds = taskOptions.Select(task => task.Id).ToList();
+            attemptRows = await DbContext.TaskSubmissions
+                .AsNoTracking()
+                .Where(submission => submission.StudentId == student.Id && taskIds.Contains(submission.TaskId))
+                .OrderByDescending(submission => submission.SubmittedAt)
+                .ThenByDescending(submission => submission.Id)
+                .Select(submission => new AttemptRow(
+                    submission.Id,
+                    submission.TaskId,
+                    submission.CourseTask!.Title,
+                    submission.CourseTask.Kind,
+                    submission.CourseTask.MaxScore,
+                    submission.Status,
+                    submission.SubmittedAt,
+                    submission.Score,
+                    submission.Feedback,
+                    submission.Comment,
+                    submission.ReviewedAt,
+                    submission.IsAfterRevision,
+                    submission.FileName,
+                    submission.SizeBytes))
+                .ToListAsync();
+
+            latestByTask = new Dictionary<int, AttemptRow>();
+            foreach (var attempt in attemptRows)
+            {
+                latestByTask.TryAdd(attempt.TaskId, attempt);
+            }
+
+            var cutoff = EffectivePeriod is int days
+                ? DateTimeOffset.UtcNow.AddDays(-days)
+                : (DateTimeOffset?)null;
+
+            IEnumerable<JournalEntry> filtered = fullEntries;
+
+            if (EffectiveSubjectId is int subjectId)
+            {
+                filtered = subjectId == 0
+                    ? filtered.Where(entry => entry.SubjectId is null)
+                    : filtered.Where(entry => entry.SubjectId == subjectId);
+            }
+
+            if (EffectiveTaskId is int taskId)
+            {
+                filtered = filtered.Where(entry => entry.TaskId == taskId);
+            }
+
+            if (EffectiveStatus is not null)
+            {
+                filtered = filtered.Where(entry => MatchesStatus(entry.Status));
+            }
+
+            if (cutoff is { } periodStart)
+            {
+                filtered = filtered.Where(entry => entry.SubmittedAt is { } submittedAt && submittedAt >= periodStart);
+            }
+
+            filteredEntries = filtered.ToList();
+            filteredData = StudentJournalData.FromEntries(filteredEntries);
+
+            var entriesByTask = fullEntries.ToDictionary(entry => entry.TaskId);
+            filteredAttempts = attemptRows
+                .Select(attempt => new
+                {
+                    Attempt = attempt,
+                    Entry = entriesByTask.GetValueOrDefault(attempt.TaskId)
+                })
+                .Where(item => MatchesAttempt(item.Attempt, item.Entry, cutoff))
+                .Select(item => new HistoryItem(
+                    item.Attempt,
+                    item.Entry?.SubjectTitle ?? "Без предмета",
+                    item.Entry?.TopicTitle))
+                .ToList();
+
+            distribution = BuildDistribution(filteredEntries);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить успеваемость студента {StudentId}", StudentId);
+            loadFailed = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private bool MatchesStatus(SubmissionStatus? status) => EffectiveStatus switch
+    {
+        "none" => status is null,
+        "submitted" => status == SubmissionStatus.Submitted,
+        "reviewed" => status == SubmissionStatus.Reviewed,
+        "revision" => status == SubmissionStatus.NeedsRevision,
+        _ => true
+    };
+
+    private bool MatchesAttempt(AttemptRow attempt, JournalEntry? entry, DateTimeOffset? cutoff)
+    {
+        if (EffectiveTaskId is int taskId && attempt.TaskId != taskId)
+        {
+            return false;
+        }
+
+        if (EffectiveSubjectId is int subjectId)
+        {
+            if (subjectId == 0)
+            {
+                if (entry?.SubjectId is not null)
+                {
+                    return false;
+                }
+            }
+            else if (entry?.SubjectId != subjectId)
+            {
+                return false;
+            }
+        }
+
+        if (!MatchesStatus(attempt.Status))
+        {
+            return false;
+        }
+
+        if (cutoff is { } periodStart && attempt.SubmittedAt < periodStart)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static List<DistributionBar> BuildDistribution(List<JournalEntry> entries)
+    {
+        var total = entries.Count;
+        var scored = entries.Where(entry => entry.Percent is not null).ToList();
+        var high = scored.Count(entry => entry.Percent >= 75);
+        var mid = scored.Count(entry => entry.Percent is >= 50 and < 75);
+        var low = scored.Count(entry => entry.Percent < 50);
+        var noGrade = total - scored.Count;
+
+        return
+        [
+            new DistributionBar("75% и выше", high, PercentOf(high, total), "is-high"),
+            new DistributionBar("50–74%", mid, PercentOf(mid, total), "is-mid"),
+            new DistributionBar("Ниже 50%", low, PercentOf(low, total), "is-low"),
+            new DistributionBar("Без оценки", noGrade, PercentOf(noGrade, total), "is-empty")
+        ];
+    }
+
+    private static int PercentOf(int count, int total) =>
+        total == 0 ? 0 : (int)Math.Round(count * 100.0 / total);
+
+    private static string KindLabel(CourseTaskKind kind) =>
+        kind == CourseTaskKind.PracticalWork ? "Практическая работа" : "Задание";
+
+    private static string KindShort(CourseTaskKind kind) =>
+        kind == CourseTaskKind.PracticalWork ? "Практика" : "Задание";
+
+    private static string StatusLabel(SubmissionStatus? status) => status switch
+    {
+        SubmissionStatus.Submitted => "На проверке",
+        SubmissionStatus.Reviewed => "Проверено",
+        SubmissionStatus.NeedsRevision => "На доработке",
+        _ => "Не сдано"
+    };
+
+    private static string StatusTone(SubmissionStatus? status) => status switch
+    {
+        SubmissionStatus.Submitted => "tone-amber",
+        SubmissionStatus.Reviewed => "tone-mint",
+        SubmissionStatus.NeedsRevision => "tone-rose",
+        _ => "tone-slate"
+    };
+
+    private static string PercentClass(double? percent) => percent switch
+    {
+        null => "is-empty",
+        >= 75 => "is-high",
+        >= 50 => "is-mid",
+        _ => "is-low"
+    };
+
+    private static string CommentText(AttemptRow? attempt)
+    {
+        if (!string.IsNullOrWhiteSpace(attempt?.Feedback))
+        {
+            return attempt.Feedback.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(attempt?.Comment))
+        {
+            return attempt.Comment.Trim();
+        }
+
+        return "—";
+    }
+
+    private static string SizeLabel(long bytes) => GradeMath.SizeLabel(bytes);
+
+    private sealed record SubjectOption(int Id, string Title);
+
+    private sealed record TaskOption(int Id, string Title);
+
+    private sealed record AttemptRow(
+        int Id,
+        int TaskId,
+        string TaskTitle,
+        CourseTaskKind Kind,
+        int MaxScore,
+        SubmissionStatus Status,
+        DateTimeOffset SubmittedAt,
+        int? Score,
+        string? Feedback,
+        string? Comment,
+        DateTimeOffset? ReviewedAt,
+        bool IsAfterRevision,
+        string FileName,
+        long SizeBytes);
+
+    private sealed record HistoryItem(AttemptRow Attempt, string SubjectTitle, string? TopicTitle);
+
+    private sealed record DistributionBar(string Label, int Count, int Percent, string Tone);
+}

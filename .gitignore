@@ -1,0 +1,25 @@
+bin/
+obj/
+/packages/
+riderModule.iml
+/_ReSharper.Caches/
+.idea/
+
+# Файлы, загруженные к заданиям
+Studify/App_Data/
+
+# Локальные резервные копии БД
+backups/
+TestResults/
+.env
+dist/
+
+# E2E (Playwright)
+e2e/node_modules/
+e2e/test-results/
+e2e/playwright-report/
+e2e/blob-report/
+
+# Внутренние материалы (не публикуются)
+.internal/
+*.docx

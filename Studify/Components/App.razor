@@ -1,0 +1,43 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <base href="/"/>
+    <script src="@Assets["js/theme.js"]"></script>
+    <ResourcePreloader/>
+    <link rel="stylesheet" href="@Assets["lib/bootstrap/dist/css/bootstrap.min.css"]"/>
+    <link rel="stylesheet" href="@Assets["app.css"]"/>
+    <link rel="stylesheet" href="@Assets["Studify.styles.css"]"/>
+    <ImportMap/>
+    <link rel="icon" type="image/png" href="favicon.png"/>
+    <HeadOutlet @rendermode="PageRenderMode"/>
+</head>
+
+<body>
+<Routes @rendermode="PageRenderMode"/>
+<ReconnectModal/>
+<script src="@Assets["_framework/blazor.web.js"]"></script>
+<script src="@Assets["lib/qrcodejs/qrcode.min.js"]"></script>
+<script src="@Assets["js/nav.js"]" type="module"></script>
+<script src="@Assets["js/file-check.js"]" type="module"></script>
+<script src="@Assets["js/gallery.js"]" type="module"></script>
+<script src="@Assets["js/landing.js"]" type="module"></script>
+<script src="@Assets["js/qr.js"]" type="module"></script>
+<script src="@Assets["js/filters.js"]" type="module"></script>
+<script src="@Assets["js/unsaved-changes.js"]" type="module"></script>
+<script src="@Assets["js/setup.js"]" type="module"></script>
+<script src="@Assets["js/transfer.js"]" type="module"></script>
+<script src="@Assets["Components/Account/Shared/PasskeySubmit.razor.js"]" type="module"></script>
+</body>
+
+</html>
+
+@code {
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    private IComponentRenderMode? PageRenderMode =>
+        HttpContext.AcceptsInteractiveRouting() ? InteractiveServer : null;
+
+}

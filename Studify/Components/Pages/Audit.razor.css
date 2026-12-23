@@ -1,0 +1,119 @@
+.audit-filters {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.audit-filter-field {
+    flex: 1 1 260px;
+    min-width: 0;
+}
+
+.audit-filter-field .form-label {
+    margin-bottom: 5px;
+}
+
+.audit-filter-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+}
+
+.audit-table-wrap {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+}
+
+.audit-table {
+    width: 100%;
+    min-width: 860px;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.audit-table th {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-raised);
+    color: var(--ink-500);
+    font-size: 11.5px;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.audit-table td {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+    color: var(--ink-700);
+    line-height: 1.45;
+}
+
+.audit-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.audit-date {
+    white-space: nowrap;
+    color: var(--ink-500);
+    font-variant-numeric: tabular-nums;
+}
+
+.audit-actor {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+    color: var(--ink-900);
+    font-weight: 500;
+}
+
+.audit-table .chip {
+    white-space: nowrap;
+    font-size: 11.5px;
+}
+
+.audit-entity {
+    white-space: nowrap;
+}
+
+.audit-entity small {
+    display: block;
+    color: var(--ink-400);
+    font-size: 11.5px;
+}
+
+.audit-details {
+    min-width: 240px;
+    overflow-wrap: anywhere;
+}
+
+.audit-pager {
+    justify-content: center;
+    margin-top: 16px;
+}
+
+.audit-pager .btn[aria-disabled="true"] {
+    opacity: .4;
+    pointer-events: none;
+}
+
+@media (max-width: 560px) {
+    .audit-filter-field {
+        flex-basis: 100%;
+    }
+
+    .audit-filter-actions {
+        width: 100%;
+    }
+
+    .audit-filter-actions .btn {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+}

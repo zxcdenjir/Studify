@@ -1,0 +1,698 @@
+@page "/review/{SubmissionId:int}"
+@attribute [Authorize]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using System.ComponentModel.DataAnnotations
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager NavigationManager
+@inject ILogger<ReviewSubmission> Logger
+@inject TerminologyService T
+
+<PageTitle>@(submission is null ? "Проверка работы" : $"Проверка: {submission.TaskTitle}") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Проверка работы</span>
+        <h1 class="page-title">@(submission?.TaskTitle ?? T.S("Работа студента"))</h1>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="review">
+            <Icon Name="check" Class="icon-sm"/> К списку проверки
+        </a>
+    </div>
+</section>
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger mb-3" role="alert">@errorMessage</div>
+}
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем сдачу"/>
+}
+else if (submission is null)
+{
+    @if (accessDenied)
+    {
+        <div class="empty-state surface is-alert">
+            <Icon Name="lock"/>
+            <h3>Сдача недоступна</h3>
+            <p>@T.S("Эта работа относится к заданию другого преподавателя.")</p>
+            <a class="btn btn-ghost btn-sm mt-3" href="review">Вернуться к проверке</a>
+        </div>
+    }
+    else
+    {
+        <div class="empty-state surface is-alert">
+            <Icon Name="alert"/>
+            <h3>Сдача не найдена</h3>
+            <p>@T.S("Возможно, работа была удалена вместе с заданием или студентом.")</p>
+            <a class="btn btn-ghost btn-sm mt-3" href="review">Вернуться к проверке</a>
+        </div>
+    }
+}
+else
+{
+    <div class="review-layout">
+        <div class="review-main">
+            <section class="account-card surface">
+                <div class="current-head">
+                    <span class="side-label">@T.S("Работа студента")</span>
+                    <div class="review-head-chips">
+                        <span class="chip @StatusTone">
+                            <span class="dot"></span>@StatusLabel
+                        </span>
+                        @if (submission.IsAfterRevision)
+                        {
+                            <span class="chip tone-brand">
+                                <span class="dot"></span>После доработки
+                            </span>
+                        }
+                    </div>
+                </div>
+
+                <div class="review-meta">
+                    <span class="review-meta-item">
+                        <Icon Name="user" Class="icon-sm"/> @submission.StudentName
+                    </span>
+                    <span class="review-meta-item">
+                        <Icon Name="users" Class="icon-sm"/> @submission.GroupName
+                    </span>
+                    <span class="review-meta-item">
+                        <Icon Name="clock" Class="icon-sm"/> @SubmittedLabel
+                    </span>
+                    <span class="review-meta-item">
+                        <Icon Name="tasks" Class="icon-sm"/> @KindLabel(submission.Kind)
+                    </span>
+                    @if (history.Count > 1)
+                    {
+                        <span class="review-meta-item">попытка @CurrentAttemptNumber из @history.Count</span>
+                    }
+                </div>
+
+                <a class="file-chip file-chip-accent" href="tasks/@submission.TaskId/submissions/@submission.Id/file"
+                   title="Скачать «@submission.FileName»">
+                    <Icon Name="paperclip" Class="icon-sm"/>
+                    <span class="file-name">@submission.FileName</span>
+                    <span class="file-size">@SizeLabel(submission.SizeBytes)</span>
+                    <span class="file-chip-caption">Скачать работу</span>
+                </a>
+
+                @if (!string.IsNullOrWhiteSpace(submission.Comment))
+                {
+                    <div class="submission-feedback">
+                        <span class="submission-feedback-label">@T.S("Комментарий студента")</span>
+                        <p>@submission.Comment</p>
+                    </div>
+                }
+
+                @if (submission.IsAfterRevision)
+                {
+                    <div class="submission-feedback review-revision-block">
+                        <span class="submission-feedback-label">Отправлено после доработки</span>
+                        @if (!string.IsNullOrWhiteSpace(PreviousRevisionFeedback))
+                        {
+                            <p class="review-revision-label">@T.S("Комментарий преподавателя к прошлой попытке")</p>
+                            <p>@PreviousRevisionFeedback</p>
+                        }
+                        else
+                        {
+                            <p>@T.S("Работа была возвращена на доработку — студент отправил новую попытку.")</p>
+                        }
+                    </div>
+                }
+
+                @if (submission.Score is { } currentScore || !string.IsNullOrWhiteSpace(submission.Feedback))
+                {
+                    <div class="submission-feedback review-current-result">
+                        <span class="submission-feedback-label">Текущий результат</span>
+                        @if (submission.Score is { } score)
+                        {
+                            <p>Оценка: <strong>@score</strong> из @submission.MaxScore</p>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(submission.Feedback))
+                        {
+                            <p>@submission.Feedback</p>
+                        }
+                    </div>
+                }
+            </section>
+
+            <section class="account-card surface">
+                <div class="review-form-head">
+                    <h2>@(submission.Status == SubmissionStatus.Submitted ? "Проверить работу" : "Изменить результат")</h2>
+                    <p class="form-text mb-0">
+                        Оценка сохранится в этой попытке. История предыдущих попыток останется ниже.
+                    </p>
+                </div>
+
+                <EditForm Model="Input" method="post" Enhance="false"
+                          OnValidSubmit="SaveReview" FormName="reviewWork" data-unsaved-guard>
+                    <DataAnnotationsValidator/>
+                    <ValidationSummary class="text-danger" role="alert"/>
+
+                    <div class="field">
+                        <label for="Input.Score" class="form-label">Оценка</label>
+                        <div class="score-input-row">
+                            <InputNumber @bind-Value="Input.Score" id="Input.Score" class="form-control"
+                                         min="0" max="@submission.MaxScore" step="1" inputmode="numeric"
+                                         placeholder="—"/>
+                            <span class="score-of">из @submission.MaxScore</span>
+                        </div>
+                        <div class="form-text">
+                            Обязательна для статуса «Проверено». Не больше @submission.MaxScore.
+                        </div>
+                        @if (!string.IsNullOrEmpty(scoreError))
+                        {
+                            <div class="text-danger" role="alert">@scoreError</div>
+                        }
+                        <ValidationMessage For="() => Input.Score"/>
+                    </div>
+
+                    <fieldset class="field">
+                        <legend class="form-label">Решение</legend>
+                        <div class="review-choices">
+                            <InputRadioGroup @bind-Value="Input.Outcome">
+                                <label class="review-choice">
+                                    <InputRadio Value="ReviewOutcome.Reviewed"/>
+                                    <span class="review-choice-text">
+                                        <strong>Проверено</strong>
+                                        <small>@T.S("Оценка и комментарий появятся у студента.")</small>
+                                    </span>
+                                </label>
+                                <label class="review-choice">
+                                    <InputRadio Value="ReviewOutcome.NeedsRevision"/>
+                                    <span class="review-choice-text">
+                                        <strong>На доработку</strong>
+                                        <small>@T.S("Студент сможет отправить новую попытку.")</small>
+                                    </span>
+                                </label>
+                            </InputRadioGroup>
+                        </div>
+                        <ValidationMessage For="() => Input.Outcome"/>
+                    </fieldset>
+
+                    <div class="field">
+                        <label for="Input.Feedback" class="form-label">@T.S("Комментарий преподавателя")</label>
+                        <InputTextArea @bind-Value="Input.Feedback" id="Input.Feedback" class="form-control"
+                                       rows="5" maxlength="4000"
+                                       placeholder="Что получилось, что исправить и на что обратить внимание."/>
+                        <div class="form-text">
+                            @T.S("Студент увидит комментарий в карточке задания и на странице сдачи.")
+                        </div>
+                        @if (!string.IsNullOrEmpty(feedbackError))
+                        {
+                            <div class="text-danger" role="alert">@feedbackError</div>
+                        }
+                        <ValidationMessage For="() => Input.Feedback"/>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary" disabled="@isSaving">
+                            @(isSaving ? "Сохраняем…" : "Сохранить проверку")
+                        </button>
+                        <a class="btn btn-ghost" href="review">Отмена</a>
+                    </div>
+                </EditForm>
+            </section>
+
+            <section class="account-card surface">
+                <div class="current-head">
+                    <span class="side-label">История попыток</span>
+                    <span class="chip chip-plain">@history.Count</span>
+                </div>
+
+                <ol class="review-history">
+                    @for (var index = 0; index < history.Count; index++)
+                    {
+                        var attempt = history[index];
+                        var attemptNumber = history.Count - index;
+
+                        <li class="review-history-item @(attempt.Id == SubmissionId ? "is-current" : null)">
+                            <div class="review-history-head">
+                                <span class="review-history-attempt">Попытка @attemptNumber</span>
+                                <span class="chip @HistoryTone(attempt)">
+                                    <span class="dot"></span>@HistoryLabel(attempt)
+                                </span>
+                                @if (attempt.IsAfterRevision)
+                                {
+                                    <span class="chip tone-brand">
+                                        <span class="dot"></span>После доработки
+                                    </span>
+                                }
+                                <span class="review-history-date">
+                                    @attempt.SubmittedAt.ToLocalTime().ToString("d MMMM, HH:mm", Ru)
+                                </span>
+                            </div>
+
+                            <div class="review-history-meta">
+                                <a class="file-chip" href="tasks/@submission.TaskId/submissions/@attempt.Id/file"
+                                   title="Скачать «@attempt.FileName»">
+                                    <Icon Name="paperclip" Class="icon-sm"/>
+                                    <span class="file-name">@attempt.FileName</span>
+                                    <span class="file-size">@SizeLabel(attempt.SizeBytes)</span>
+                                </a>
+                                @if (attempt.Score is { } attemptScore)
+                                {
+                                    <span class="chip tone-brand">Оценка @attemptScore из @submission.MaxScore</span>
+                                }
+                                @if (attempt.Id == SubmissionId)
+                                {
+                                    <span class="review-current-mark">Открыта сейчас</span>
+                                }
+                            </div>
+
+                            @if (!string.IsNullOrWhiteSpace(attempt.Comment))
+                            {
+                                <div class="submission-feedback review-history-comment">
+                                    <span class="submission-feedback-label">@T.S("Комментарий студента")</span>
+                                    <p>@attempt.Comment</p>
+                                </div>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(attempt.Feedback))
+                            {
+                                <p class="review-history-feedback">@attempt.Feedback</p>
+                            }
+                        </li>
+                    }
+                </ol>
+            </section>
+        </div>
+
+        <aside class="review-side">
+            <section class="side-card surface surface-pad">
+                <span class="side-label">Задание</span>
+                <strong class="review-task-title">@submission.TaskTitle</strong>
+                @if (!string.IsNullOrWhiteSpace(submission.TaskDescription))
+                {
+                    <p class="review-task-text">@submission.TaskDescription</p>
+                }
+                <div class="review-task-meta">
+                    <span class="chip @(submission.Kind == CourseTaskKind.PracticalWork ? "tone-brand" : "chip-plain")">
+                        @KindLabel(submission.Kind)
+                    </span>
+                    <span class="task-meta">
+                        <Icon Name="award" Class="icon-sm"/> до @submission.MaxScore баллов
+                    </span>
+                </div>
+            </section>
+
+            <section class="side-card surface surface-pad">
+                <span class="side-label">@T.S("Студент")</span>
+                <div class="review-student-row">
+                    <span class="avatar avatar-lg">@Initial(submission.StudentName)</span>
+                    <div>
+                        <strong>@submission.StudentName</strong>
+                        <small>@submission.GroupName</small>
+                    </div>
+                </div>
+                <a class="btn btn-ghost btn-sm review-student-link" href="performance/students/@submission.StudentId">
+                    @T.S("Успеваемость студента") <Icon Name="arrow-right" Class="icon-sm"/>
+                </a>
+            </section>
+        </aside>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter] public int SubmissionId { get; set; }
+
+    [SupplyParameterFromForm] private ReviewInput Input { get; set; } = default!;
+
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    private SubmissionDetails? submission;
+    private List<HistoryRow> history = [];
+    private string? currentUserId;
+    private bool isAdmin;
+    private bool isStaff;
+    private bool isLoading = true;
+    private bool accessDenied;
+    private bool isSaving;
+    private string? scoreError;
+    private string? feedbackError;
+    private string? errorMessage;
+
+    private string StatusLabel => submission?.Status switch
+    {
+        SubmissionStatus.Submitted => "На проверке",
+        SubmissionStatus.Reviewed => "Проверено",
+        SubmissionStatus.NeedsRevision => "На доработке",
+        _ => "Не сдано"
+    };
+
+    private string StatusTone => submission?.Status switch
+    {
+        SubmissionStatus.Submitted => "tone-amber",
+        SubmissionStatus.Reviewed => "tone-mint",
+        SubmissionStatus.NeedsRevision => "tone-rose",
+        _ => "tone-slate"
+    };
+
+    private string SubmittedLabel =>
+        $"отправлено {submission!.SubmittedAt.ToLocalTime().ToString("d MMMM, HH:mm", Ru)}";
+
+    private int CurrentAttemptNumber =>
+        history.FindIndex(attempt => attempt.Id == SubmissionId) is var index && index >= 0
+            ? history.Count - index
+            : 1;
+
+    private string? PreviousRevisionFeedback =>
+        history
+            .Where(attempt => attempt.Id != SubmissionId
+                && (attempt.SubmittedAt < submission!.SubmittedAt
+                    || (attempt.SubmittedAt == submission!.SubmittedAt && attempt.Id < SubmissionId)))
+            .OrderByDescending(attempt => attempt.SubmittedAt)
+            .ThenByDescending(attempt => attempt.Id)
+            .Select(attempt => attempt.Feedback)
+            .FirstOrDefault();
+
+    private static string KindLabel(CourseTaskKind kind) =>
+        kind == CourseTaskKind.PracticalWork ? "Практическая работа" : "Задание";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var isPost = HttpContext?.Request.Method == "POST";
+        Input ??= new ReviewInput();
+
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = await UserManager.GetUserAsync(authState.User);
+
+        if (user is null)
+        {
+            isLoading = false;
+            return;
+        }
+
+        currentUserId = user.Id;
+        isAdmin = await UserManager.IsInRoleAsync(user, ApplicationRoles.Administrator);
+        isStaff = isAdmin || await UserManager.IsInRoleAsync(user, ApplicationRoles.Teacher);
+
+        if (!isStaff)
+        {
+            // Студенту показываем отказ. Redirect вне try/catch, чтобы не поймать
+            // исключение навигации статического SSR.
+            isLoading = false;
+            NavigationManager.NavigateTo("Account/AccessDenied", forceLoad: true);
+            return;
+        }
+
+        int? redirectToLatestId = null;
+
+        try
+        {
+            var details = await DbContext.TaskSubmissions
+                .AsNoTracking()
+                .Where(item => item.Id == SubmissionId)
+                .Select(item => new SubmissionDetails(
+                    item.Id,
+                    item.TaskId,
+                    item.CourseTask!.Title,
+                    item.CourseTask.Description,
+                    item.CourseTask.MaxScore,
+                    item.CourseTask.TeacherId,
+                    item.StudentId,
+                    item.Student != null ? item.Student.FullName : T.S("Студент"),
+                    item.Student != null && item.Student.Group != null
+                        ? item.Student.Group.Name
+                        : T.S("Без группы"),
+                    item.FileName,
+                    item.SizeBytes,
+                    item.Comment,
+                    item.SubmittedAt,
+                    item.Status,
+                    item.Score,
+                    item.Feedback,
+                    item.IsAfterRevision,
+                    item.CourseTask.Kind))
+                .FirstOrDefaultAsync();
+
+            if (details is null)
+            {
+                return;
+            }
+
+            if (!isAdmin && details.TeacherId != user.Id)
+            {
+                accessDenied = true;
+                return;
+            }
+
+            var latestId = await DbContext.TaskSubmissions
+                .AsNoTracking()
+                .Where(item => item.TaskId == details.TaskId && item.StudentId == details.StudentId)
+                .OrderByDescending(item => item.SubmittedAt)
+                .ThenByDescending(item => item.Id)
+                .Select(item => item.Id)
+                .FirstAsync();
+
+            if (latestId != details.Id)
+            {
+                // Проверять можно только последнюю попытку: оценка в старой
+                // попытке не должна менять актуальный статус студента.
+                redirectToLatestId = latestId;
+            }
+            else
+            {
+                submission = details;
+
+                history = await DbContext.TaskSubmissions
+                    .AsNoTracking()
+                    .Where(item => item.TaskId == details.TaskId && item.StudentId == details.StudentId)
+                    .OrderByDescending(item => item.SubmittedAt)
+                    .ThenByDescending(item => item.Id)
+                    .Select(item => new HistoryRow(
+                        item.Id,
+                        item.FileName,
+                        item.SizeBytes,
+                        item.SubmittedAt,
+                        item.Status,
+                        item.Score,
+                        item.Feedback,
+                        item.IsAfterRevision,
+                        item.Comment))
+                    .ToListAsync();
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить сдачу {SubmissionId} для проверки", SubmissionId);
+            errorMessage = "Не удалось загрузить работу. Обновите страницу и попробуйте ещё раз.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+
+        if (redirectToLatestId is { } latestSubmissionId)
+        {
+            NavigationManager.NavigateTo($"review/{latestSubmissionId}", forceLoad: true);
+            return;
+        }
+
+        if (!isPost && submission is not null)
+        {
+            Input = new ReviewInput
+            {
+                Score = submission.Score,
+                Feedback = submission.Feedback,
+                Outcome = submission.Status == SubmissionStatus.NeedsRevision
+                    ? ReviewOutcome.NeedsRevision
+                    : ReviewOutcome.Reviewed
+            };
+        }
+    }
+
+    private async Task SaveReview()
+    {
+        if (submission is null || isSaving || string.IsNullOrEmpty(currentUserId))
+        {
+            return;
+        }
+
+        scoreError = null;
+        feedbackError = null;
+        errorMessage = null;
+
+        if (Input.Outcome is not (ReviewOutcome.Reviewed or ReviewOutcome.NeedsRevision))
+        {
+            errorMessage = "Выберите решение по работе.";
+            return;
+        }
+
+        if (Input.Outcome == ReviewOutcome.Reviewed)
+        {
+            if (Input.Score is not { } score)
+            {
+                scoreError = $"Укажите оценку от 0 до {submission.MaxScore}.";
+                return;
+            }
+
+            if (score < 0 || score > submission.MaxScore)
+            {
+                scoreError = $"Оценка должна быть от 0 до {submission.MaxScore}.";
+                return;
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(Input.Feedback))
+        {
+            feedbackError = T.S("Опишите, что нужно доработать: студент увидит этот комментарий.");
+            return;
+        }
+
+        isSaving = true;
+
+        try
+        {
+            var entity = await DbContext.TaskSubmissions
+                .FirstOrDefaultAsync(item => item.Id == SubmissionId);
+
+            if (entity is null)
+            {
+                errorMessage = "Сдача не найдена. Возможно, её уже удалили.";
+                return;
+            }
+
+            var ownerId = await DbContext.CourseTasks
+                .Where(task => task.Id == entity.TaskId)
+                .Select(task => task.TeacherId)
+                .FirstOrDefaultAsync();
+
+            if (!isAdmin && ownerId != currentUserId)
+            {
+                errorMessage = "Нет доступа к этой работе.";
+                return;
+            }
+
+            var latestId = await DbContext.TaskSubmissions
+                .Where(item => item.TaskId == entity.TaskId && item.StudentId == entity.StudentId)
+                .OrderByDescending(item => item.SubmittedAt)
+                .ThenByDescending(item => item.Id)
+                .Select(item => item.Id)
+                .FirstAsync();
+
+            if (latestId != entity.Id)
+            {
+                errorMessage = T.S("У студента появилась новая попытка. Обновите страницу и проверьте последнюю.");
+                return;
+            }
+
+            entity.Status = Input.Outcome == ReviewOutcome.Reviewed
+                ? SubmissionStatus.Reviewed
+                : SubmissionStatus.NeedsRevision;
+            entity.Score = entity.Status == SubmissionStatus.Reviewed ? Input.Score : null;
+            entity.Feedback = string.IsNullOrWhiteSpace(Input.Feedback) ? null : Input.Feedback.Trim();
+            entity.ReviewedAt = DateTimeOffset.UtcNow;
+
+            await DbContext.SaveChangesAsync();
+
+            Logger.LogInformation(
+                "Преподаватель {TeacherId} проверил сдачу {SubmissionId}: {Status}",
+                currentUserId,
+                entity.Id,
+                entity.Status);
+
+            var updated = entity.Status == SubmissionStatus.Reviewed ? "reviewed" : "revision";
+            NavigationManager.NavigateTo($"review?updated={updated}", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось сохранить проверку сдачи {SubmissionId}", SubmissionId);
+            errorMessage = "Не удалось сохранить проверку. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private static string HistoryLabel(HistoryRow row) => row.Status switch
+    {
+        SubmissionStatus.Submitted => "На проверке",
+        SubmissionStatus.Reviewed => "Проверено",
+        SubmissionStatus.NeedsRevision => "На доработке",
+        _ => "Не сдано"
+    };
+
+    private static string HistoryTone(HistoryRow row) => row.Status switch
+    {
+        SubmissionStatus.Submitted => "tone-amber",
+        SubmissionStatus.Reviewed => "tone-mint",
+        SubmissionStatus.NeedsRevision => "tone-rose",
+        _ => "tone-slate"
+    };
+
+    private static string Initial(string name) =>
+        string.IsNullOrWhiteSpace(name) ? "?" : char.ToUpperInvariant(name[0]).ToString();
+
+    private static string SizeLabel(long bytes)
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} Б";
+        }
+
+        return bytes < 1024 * 1024
+            ? $"{(bytes / 1024.0).ToString("0.#", Ru)} КБ"
+            : $"{(bytes / (1024.0 * 1024.0)).ToString("0.#", Ru)} МБ";
+    }
+
+    private enum ReviewOutcome
+    {
+        Reviewed,
+        NeedsRevision
+    }
+
+    private sealed record SubmissionDetails(
+        int Id,
+        int TaskId,
+        string TaskTitle,
+        string TaskDescription,
+        int MaxScore,
+        string TeacherId,
+        string StudentId,
+        string StudentName,
+        string GroupName,
+        string FileName,
+        long SizeBytes,
+        string? Comment,
+        DateTimeOffset SubmittedAt,
+        SubmissionStatus Status,
+        int? Score,
+        string? Feedback,
+        bool IsAfterRevision,
+        CourseTaskKind Kind);
+
+    private sealed record HistoryRow(
+        int Id,
+        string FileName,
+        long SizeBytes,
+        DateTimeOffset SubmittedAt,
+        SubmissionStatus Status,
+        int? Score,
+        string? Feedback,
+        bool IsAfterRevision,
+        string? Comment);
+
+    private sealed class ReviewInput
+    {
+        [Range(0, 1000, ErrorMessage = "Оценка должна быть от 0 до 1000.")]
+        public int? Score { get; set; }
+
+        [StringLength(4000, ErrorMessage = "Комментарий должен содержать не более 4000 символов.")]
+        public string? Feedback { get; set; }
+
+        public ReviewOutcome Outcome { get; set; } = ReviewOutcome.Reviewed;
+    }
+}

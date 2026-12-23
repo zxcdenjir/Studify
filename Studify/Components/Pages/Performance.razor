@@ -1,0 +1,688 @@
+@page "/performance"
+@attribute [Authorize(Policy = ApplicationPolicies.StaffOnly)]
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject UserScopeService ScopeService
+@inject ILogger<Performance> Logger
+@inject TerminologyService T
+
+<PageTitle>Успеваемость — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Управление</span>
+        <h1 class="page-title">Успеваемость</h1>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="@ExportUrl">
+            <Icon Name="download" Class="icon-sm"/> Экспорт CSV
+        </a>
+        <a class="btn btn-ghost" href="review">
+            <Icon Name="check" Class="icon-sm"/> Проверка работ
+        </a>
+        <a class="btn btn-ghost" href="tasks/manage">
+            <Icon Name="tasks" Class="icon-sm"/> Задания
+        </a>
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="Считаем успеваемость"/>
+}
+else if (loadFailed)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Не удалось загрузить успеваемость</h3>
+        <p>Сервер не ответил. Обновите страницу и попробуйте ещё раз.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="performance">Повторить</a>
+    </div>
+}
+else if (allTasks.Count == 0)
+{
+    <div class="empty-state surface">
+        <Icon Name="chart"/>
+        <h3>Заданий пока нет</h3>
+        @if (scope.IsTeacher)
+        {
+            <p>@T.S("Создайте первое задание и назначьте его группе — после этого здесь появится сводка по вашим сдачам и оценкам.")</p>
+            <a class="btn btn-primary btn-sm mt-3" href="tasks/new">
+                Создать задание <Icon Name="arrow-right" Class="icon-sm"/>
+            </a>
+        }
+        else
+        {
+            <p>@T.S("Создайте первое задание и назначьте его группе — после этого здесь появится сводка по сдачам и оценкам.")</p>
+            <a class="btn btn-primary btn-sm mt-3" href="tasks/new">
+                Создать задание <Icon Name="arrow-right" Class="icon-sm"/>
+            </a>
+        }
+    </div>
+}
+else
+{
+    <dl class="stat-grid">
+        <div class="stat">
+            <dt>@T.S("Студентов в выборке")</dt>
+            <dd>@SelectedStudentCount</dd>
+        </div>
+        <div class="stat">
+            <dt>Заданий в выборке</dt>
+            <dd>@ScopedTasksCount</dd>
+        </div>
+        <div class="stat">
+            <dt>Сдано</dt>
+            <dd>@SubmittedAssignments <small>из @TotalAssignments</small></dd>
+        </div>
+        <div class="stat">
+            <dt>Средний балл</dt>
+            <dd>
+                @if (OverallAverage is { } overallAverage)
+                {
+                    @GradeMath.PercentLabel(overallAverage)
+                    <small>· @GradeMath.ScoreLabel(overallAverage)</small>
+                }
+                else
+                {
+                    <span>—</span>
+                }
+            </dd>
+        </div>
+    </dl>
+
+    <form class="perf-filters surface surface-pad" method="get" action="performance">
+        <div class="perf-filter-field">
+            <label for="PerfGroupFilter" class="form-label">@T.S("Группа")</label>
+            <select id="PerfGroupFilter" name="group" class="form-select form-select-sm" data-auto-submit>
+                <option value="" selected="@(EffectiveGroupId is null)">@T.S("Все группы")</option>
+                @foreach (var group in groups)
+                {
+                    <option value="@group.Id" selected="@(EffectiveGroupId == group.Id)">@group.Name</option>
+                }
+            </select>
+        </div>
+        <div class="perf-filter-field">
+            <label for="PerfTaskFilter" class="form-label">Задание</label>
+            <select id="PerfTaskFilter" name="task" class="form-select form-select-sm" data-auto-submit>
+                <option value="" selected="@(EffectiveTaskId is null)">Все задания</option>
+                @foreach (var task in allTasks)
+                {
+                    <option value="@task.Id" selected="@(EffectiveTaskId == task.Id)">@task.Title</option>
+                }
+            </select>
+        </div>
+        @if (HasFilters)
+        {
+            <div class="perf-filter-actions">
+                <a class="btn btn-ghost btn-sm" href="performance">Сбросить</a>
+            </div>
+        }
+    </form>
+
+    @if (SelectedStudentCount == 0)
+    {
+        <div class="empty-state surface">
+            <Icon Name="users"/>
+            <h3>@T.S("В выборке нет студентов")</h3>
+            <p>
+                @(EffectiveGroupId is null
+                    ? T.S("Зарегистрированных студентов пока нет. Как только они появятся, сводка заполнится.")
+                    : T.S("В выбранной группе пока нет студентов. Выберите другую группу или сбросьте фильтр."))
+            </p>
+            @if (HasFilters)
+            {
+                <a class="btn btn-ghost btn-sm mt-3" href="performance">Показать всех</a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="perf-layout">
+            <div class="perf-main">
+                <section class="perf-panel surface">
+                    <div class="perf-panel-head">
+                        <div>
+                            <span class="side-label">@T.S("Студенты и задания")</span>
+                            <h2>@T.S("По студентам")</h2>
+                        </div>
+                        <span class="chip chip-plain">@SelectedStudentCount</span>
+                    </div>
+
+                    <p class="list-count perf-list-count">Показано @ShownFrom–@ShownTo из @studentRows.Count</p>
+
+                    <div class="perf-table">
+                        <div class="perf-row perf-row-head" aria-hidden="true">
+                            <span>@T.S("Студент")</span>
+                            <span>Сдано</span>
+                            <span>Проверено</span>
+                            <span>На проверке</span>
+                            <span>На доработке</span>
+                            <span>Средний балл</span>
+                            <span></span>
+                        </div>
+
+                        @foreach (var row in PagedStudentRows)
+                        {
+                            <div class="perf-row">
+                                <div class="perf-student">
+                                    <span class="avatar avatar-sm">@Initial(row.Name)</span>
+                                    <span class="perf-student-text">
+                                        <a class="perf-student-name" href="@StudentUrl(row.StudentId)">@row.Name</a>
+                                        <small>@row.GroupName</small>
+                                    </span>
+                                </div>
+                                <span class="perf-cell @(row.Submitted == 0 ? "is-zero" : null)" data-label="Сдано">
+                                    @row.Submitted <small>из @row.Total</small>
+                                </span>
+                                <span class="perf-cell @(row.Reviewed == 0 ? "is-zero" : null)" data-label="Проверено">
+                                    @row.Reviewed
+                                </span>
+                                <span class="perf-cell @(row.Pending == 0 ? "is-zero" : null)" data-label="На проверке">
+                                    @row.Pending
+                                </span>
+                                <span class="perf-cell @(row.Revision == 0 ? "is-zero" : null)" data-label="На доработке">
+                                    @row.Revision
+                                </span>
+                                <span class="perf-cell perf-avg" data-label="Средний балл">
+                                    @if (row.Average is { } studentAverage)
+                                    {
+                                        <span class="chip @GradeMath.Tone(studentAverage)">
+                                            @GradeMath.PercentLabel(studentAverage) · @GradeMath.ScoreLabel(studentAverage)
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <span class="chip tone-slate">Нет оценок</span>
+                                    }
+                                </span>
+                                <span class="perf-action">
+                                    @if (row.Total > 0)
+                                    {
+                                        <a class="perf-link" href="@StudentUrl(row.StudentId)">
+                                            Успеваемость <Icon Name="arrow-right" Class="icon-sm"/>
+                                        </a>
+                                    }
+                                    else
+                                    {
+                                        <span class="perf-muted">нет заданий</span>
+                                    }
+                                </span>
+                            </div>
+                        }
+                    </div>
+                    @if (TotalPages > 1)
+                    {
+                        <Pager CurrentPage="CurrentPage" TotalPages="TotalPages" PageUrl="PageUrl" Label="@T.S("Страницы студентов")"/>
+                    }
+                </section>
+
+                <section class="perf-panel surface">
+                    <div class="perf-panel-head">
+                        <div>
+                            <span class="side-label">Задания в выборке</span>
+                            <h2>По заданиям</h2>
+                        </div>
+                        <a class="perf-link" href="review">
+                            Очередь проверки <Icon Name="arrow-right" Class="icon-sm"/>
+                        </a>
+                    </div>
+
+                    <div class="perf-task-list">
+                        @foreach (var task in taskRows)
+                        {
+                            <article class="perf-task">
+                                <div class="perf-task-head">
+                                    <div>
+                                        <strong class="perf-task-title">@task.Title</strong>
+                                        <span class="perf-task-groups">
+                                            @(task.GroupsCount == 0
+                                                ? T.S("не назначено ни одной группе")
+                                                : T.S($"назначено группам: {task.GroupsCount}"))
+                                        </span>
+                                    </div>
+                                    @if (task.Average is { } taskAverage)
+                                    {
+                                        <span class="chip @GradeMath.Tone(taskAverage)">
+                                            @GradeMath.PercentLabel(taskAverage) · @GradeMath.ScoreLabel(taskAverage)
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <span class="chip tone-slate">Нет оценок</span>
+                                    }
+                                </div>
+
+                                @if (task.StudentsCount == 0)
+                                {
+                                    <span class="perf-muted">@T.S("В назначенных группах пока нет студентов — сдач не будет.")</span>
+                                }
+                                else
+                                {
+                                    <div class="perf-task-meta">
+                                        <span>Сдано <b>@task.Submitted</b> из <b>@task.StudentsCount</b></span>
+                                        <span>Проверено <b>@task.Reviewed</b></span>
+                                        <span>На проверке <b>@task.Pending</b></span>
+                                        <span>На доработке <b>@task.Revision</b></span>
+                                        <a class="perf-link" href="@TaskReviewUrl(task.Id)">Проверка задания</a>
+                                    </div>
+                                }
+                            </article>
+                        }
+                    </div>
+                </section>
+            </div>
+
+            <aside class="perf-side">
+                <section class="side-card surface surface-pad">
+                    <span class="side-label">Цвета среднего балла</span>
+                    <ul class="legend-list">
+                        <li class="legend-item">
+                            <span class="dot tone-mint"></span>
+                            <span class="legend-text">
+                                <strong>75% и выше</strong>
+                                <small>большинство проверенных работ на высокий балл</small>
+                            </span>
+                        </li>
+                        <li class="legend-item">
+                            <span class="dot tone-amber"></span>
+                            <span class="legend-text">
+                                <strong>50–74%</strong>
+                                <small>есть работы, требующие внимания</small>
+                            </span>
+                        </li>
+                        <li class="legend-item">
+                            <span class="dot tone-rose"></span>
+                            <span class="legend-text">
+                                <strong>ниже 50%</strong>
+                                <small>стоит разобрать темы и вернуть на доработку</small>
+                            </span>
+                        </li>
+                        <li class="legend-item">
+                            <span class="dot tone-slate"></span>
+                            <span class="legend-text">
+                                <strong>Нет оценок</strong>
+                                <small>проверенных работ ещё не было</small>
+                            </span>
+                        </li>
+                    </ul>
+                    <p class="perf-hint">
+                        @T.S("Средний балл показан двумя значениями: процент от максимального балла и средний балл в баллах. Нажмите на имя студента, чтобы открыть его журнал с фильтрами.")
+                    </p>
+                </section>
+            </aside>
+        </div>
+    }
+}
+
+@code {
+    private const int PageSize = 25;
+
+    [Parameter, SupplyParameterFromQuery(Name = "group")]
+    public string? GroupFilter { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "task")]
+    public string? TaskFilter { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    private UserScope scope = UserScope.Anonymous;
+    private List<GroupOption> groups = [];
+    private List<TaskBrief> allTasks = [];
+    private List<TaskBrief> scopedTasks = [];
+    private List<StudentRow> studentRows = [];
+    private List<TaskRow> taskRows = [];
+
+    private bool isLoading = true;
+    private bool loadFailed;
+
+    private int TotalAssignments { get; set; }
+    private int SubmittedAssignments { get; set; }
+    private GradeAverage? OverallAverage { get; set; }
+    private int SelectedStudentCount => studentRows.Count;
+
+    private int ScopedTasksCount => scopedTasks.Count;
+
+    private int? FilterGroupId =>
+        int.TryParse(GroupFilter, out var groupId) && groupId > 0 ? groupId : null;
+
+    private int? FilterTaskId =>
+        int.TryParse(TaskFilter, out var taskId) && taskId > 0 ? taskId : null;
+
+    private int? EffectiveGroupId =>
+        FilterGroupId is { } groupId && groups.Any(group => group.Id == groupId) ? groupId : null;
+
+    private int? EffectiveTaskId =>
+        FilterTaskId is { } taskId && allTasks.Any(task => task.Id == taskId) ? taskId : null;
+
+    private bool HasFilters => EffectiveGroupId is not null || EffectiveTaskId is not null;
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(studentRows.Count / (double)PageSize));
+    private int CurrentPage => Math.Clamp(PageQuery ?? 1, 1, TotalPages);
+    private List<StudentRow> PagedStudentRows => studentRows.Skip((CurrentPage - 1) * PageSize).Take(PageSize).ToList();
+    private int ShownFrom => studentRows.Count == 0 ? 0 : (CurrentPage - 1) * PageSize + 1;
+    private int ShownTo => Math.Min(studentRows.Count, CurrentPage * PageSize);
+
+    private string PageUrl(int targetPage)
+    {
+        var parts = new List<string>();
+        if (EffectiveGroupId is int groupId)
+        {
+            parts.Add($"group={groupId}");
+        }
+
+        if (EffectiveTaskId is int taskId)
+        {
+            parts.Add($"task={taskId}");
+        }
+
+        parts.Add($"page={targetPage}");
+        return "performance?" + string.Join("&", parts);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            scope = await ScopeService.GetAsync();
+            if (string.IsNullOrEmpty(scope.UserId))
+            {
+                loadFailed = true;
+                return;
+            }
+
+            groups = await DbContext.Groups
+                .AsNoTracking()
+                .OrderBy(group => group.Name)
+                .Select(group => new GroupOption(group.Id, group.Name))
+                .ToListAsync();
+
+            allTasks = await DbContext.CourseTasks
+                .AsNoTracking()
+                .ManagedTasks(scope)
+                .OrderBy(task => task.Title)
+                .ThenBy(task => task.Id)
+                .Select(task => new TaskBrief(task.Id, task.Title, task.MaxScore))
+                .ToListAsync();
+
+            if (allTasks.Count == 0)
+            {
+                return;
+            }
+
+            scopedTasks = EffectiveTaskId is int taskId
+                ? allTasks.Where(task => task.Id == taskId).ToList()
+                : allTasks;
+
+            var selectedGroupId = EffectiveGroupId;
+            var groupNames = groups.ToDictionary(group => group.Id, group => group.Name);
+            var students = await UserManager.GetUsersInRoleAsync(ApplicationRoles.Student);
+
+            var filteredStudents = students
+                .Where(student => selectedGroupId is null || student.GroupId == selectedGroupId)
+                .Select(student => new StudentInfo(
+                    student.Id,
+                    string.IsNullOrWhiteSpace(student.FullName) ? "Без имени" : student.FullName,
+                    student.GroupId,
+                    student.GroupId is int groupId
+                        ? groupNames.GetValueOrDefault(groupId, T.S("Группа не найдена"))
+                        : T.S("Без группы")))
+                .OrderBy(student => student.GroupName, StringComparer.CurrentCulture)
+                .ThenBy(student => student.Name, StringComparer.CurrentCulture)
+                .ThenBy(student => student.Id, StringComparer.Ordinal)
+                .ToList();
+
+            if (filteredStudents.Count == 0)
+            {
+                return;
+            }
+
+            var scopedTaskIds = scopedTasks.Select(task => task.Id).ToList();
+            var taskLookup = scopedTasks.ToDictionary(task => task.Id);
+
+            var assignments = await DbContext.TaskGroups
+                .AsNoTracking()
+                .Where(link => scopedTaskIds.Contains(link.TaskId))
+                .Select(link => new Assignment(link.TaskId, link.GroupId))
+                .ToListAsync();
+
+            var assignmentsByGroup = assignments
+                .GroupBy(link => link.GroupId)
+                .ToDictionary(group => group.Key, group => group.Select(link => link.TaskId).ToHashSet());
+
+            var studentIds = filteredStudents.Select(student => student.Id).ToList();
+
+            var attempts = await DbContext.TaskSubmissions
+                .AsNoTracking()
+                .Where(submission => scopedTaskIds.Contains(submission.TaskId)
+                    && studentIds.Contains(submission.StudentId))
+                .OrderByDescending(submission => submission.SubmittedAt)
+                .ThenByDescending(submission => submission.Id)
+                .Select(submission => new Attempt(
+                    submission.Id,
+                    submission.TaskId,
+                    submission.StudentId,
+                    submission.Status,
+                    submission.Score))
+                .ToListAsync();
+
+            // Запрос упорядочен по убыванию даты, поэтому первая попытка в группе — последняя.
+            var latestAttempts = new Dictionary<(int TaskId, string StudentId), Attempt>();
+            foreach (var attempt in attempts)
+            {
+                latestAttempts.TryAdd((attempt.TaskId, attempt.StudentId), attempt);
+            }
+
+            var overallResults = new List<(int Score, int MaxScore)>();
+            var totalAssignments = 0;
+            var submittedAssignments = 0;
+
+            foreach (var student in filteredStudents)
+            {
+                HashSet<int> groupTaskIds = student.GroupId is int groupId
+                    && assignmentsByGroup.TryGetValue(groupId, out var taskIds)
+                        ? taskIds
+                        : [];
+
+                var total = groupTaskIds.Count;
+                var submitted = 0;
+                var reviewed = 0;
+                var pending = 0;
+                var revision = 0;
+                var studentResults = new List<(int Score, int MaxScore)>();
+
+                foreach (var groupTaskId in groupTaskIds)
+                {
+                    if (!latestAttempts.TryGetValue((groupTaskId, student.Id), out var attempt))
+                    {
+                        continue;
+                    }
+
+                    submitted++;
+
+                    switch (attempt.Status)
+                    {
+                        case SubmissionStatus.Submitted:
+                            pending++;
+                            break;
+                        case SubmissionStatus.Reviewed:
+                            reviewed++;
+                            if (attempt.Score is int score
+                                && taskLookup.TryGetValue(groupTaskId, out var task)
+                                && task.MaxScore > 0)
+                            {
+                                studentResults.Add((score, task.MaxScore));
+                                overallResults.Add((score, task.MaxScore));
+                            }
+                            break;
+                        case SubmissionStatus.NeedsRevision:
+                            revision++;
+                            break;
+                    }
+                }
+
+                totalAssignments += total;
+                submittedAssignments += submitted;
+
+                studentRows.Add(new StudentRow(
+                    student.Id,
+                    student.Name,
+                    student.GroupName,
+                    total,
+                    submitted,
+                    reviewed,
+                    pending,
+                    revision,
+                    GradeMath.Average(studentResults)));
+            }
+
+            TotalAssignments = totalAssignments;
+            SubmittedAssignments = submittedAssignments;
+            OverallAverage = GradeMath.Average(overallResults);
+
+            foreach (var task in scopedTasks)
+            {
+                var taskGroupIds = assignments
+                    .Where(link => link.TaskId == task.Id)
+                    .Select(link => link.GroupId)
+                    .ToHashSet();
+
+                var taskStudents = filteredStudents
+                    .Where(student => student.GroupId is int groupId && taskGroupIds.Contains(groupId))
+                    .ToList();
+
+                var submitted = 0;
+                var reviewed = 0;
+                var pending = 0;
+                var revision = 0;
+                var taskResults = new List<(int Score, int MaxScore)>();
+
+                foreach (var student in taskStudents)
+                {
+                    if (!latestAttempts.TryGetValue((task.Id, student.Id), out var attempt))
+                    {
+                        continue;
+                    }
+
+                    submitted++;
+
+                    switch (attempt.Status)
+                    {
+                        case SubmissionStatus.Submitted:
+                            pending++;
+                            break;
+                        case SubmissionStatus.Reviewed:
+                            reviewed++;
+                            if (attempt.Score is int score && task.MaxScore > 0)
+                            {
+                                taskResults.Add((score, task.MaxScore));
+                            }
+                            break;
+                        case SubmissionStatus.NeedsRevision:
+                            revision++;
+                            break;
+                    }
+                }
+
+                taskRows.Add(new TaskRow(
+                    task.Id,
+                    task.Title,
+                    taskGroupIds.Count,
+                    taskStudents.Count,
+                    submitted,
+                    reviewed,
+                    pending,
+                    revision,
+                    GradeMath.Average(taskResults)));
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось рассчитать успеваемость");
+            loadFailed = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private string StudentUrl(string studentId)
+    {
+        if (EffectiveTaskId is not int taskId)
+        {
+            return $"performance/students/{Uri.EscapeDataString(studentId)}";
+        }
+
+        return $"performance/students/{Uri.EscapeDataString(studentId)}?task={taskId}";
+    }
+
+    private string TaskReviewUrl(int taskId) => $"review?task={taskId}";
+
+    private string ExportUrl
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (EffectiveGroupId is int groupId)
+            {
+                parts.Add($"group={groupId}");
+            }
+
+            if (EffectiveTaskId is int taskId)
+            {
+                parts.Add($"task={taskId}");
+            }
+
+            return parts.Count == 0
+                ? "performance/export.csv"
+                : $"performance/export.csv?{string.Join("&", parts)}";
+        }
+    }
+
+    private static string Initial(string? name)
+    {
+        var source = string.IsNullOrWhiteSpace(name) ? "?" : name.Trim();
+        return char.ToUpperInvariant(source[0]).ToString();
+    }
+
+    private sealed record GroupOption(int Id, string Name);
+
+    private sealed record TaskBrief(int Id, string Title, int MaxScore);
+
+    private sealed record StudentInfo(string Id, string Name, int? GroupId, string GroupName);
+
+    private sealed record Assignment(int TaskId, int GroupId);
+
+    private sealed record Attempt(int Id, int TaskId, string StudentId, SubmissionStatus Status, int? Score);
+
+    private sealed record StudentRow(
+        string StudentId,
+        string Name,
+        string GroupName,
+        int Total,
+        int Submitted,
+        int Reviewed,
+        int Pending,
+        int Revision,
+        GradeAverage? Average);
+
+    private sealed record TaskRow(
+        int Id,
+        string Title,
+        int GroupsCount,
+        int StudentsCount,
+        int Submitted,
+        int Reviewed,
+        int Pending,
+        int Revision,
+        GradeAverage? Average);
+}

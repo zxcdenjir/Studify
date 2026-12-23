@@ -1,0 +1,529 @@
+@page "/posts/{Id:int}/steps"
+@attribute [Authorize(Roles = ApplicationRoles.Teacher + "," + ApplicationRoles.Administrator)]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using Studify.Data
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject NavigationManager NavigationManager
+@inject UploadedFileStorage Storage
+@inject SystemSettingsService Settings
+@inject UserScopeService UserScope
+@inject ILogger<PostSteps> Logger
+
+<PageTitle>Шаги темы — Studify</PageTitle>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем тему"/>
+}
+else if (notFound || post is null)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Тема не найдена</h3>
+        <p>Возможно, его удалили. Вернитесь к списку предметов.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="posts">К предметам</a>
+    </div>
+}
+else
+{
+    <section class="page-head">
+        <div>
+            <span class="eyebrow"><span class="eyebrow-dot"></span>Управление</span>
+            <h1 class="page-title">Шаги темы</h1>
+            <p class="page-lead">«@post.Title» — @stepsLabel.</p>
+        </div>
+        <div class="page-actions">
+            <a class="btn btn-ghost" href="posts/@post.Id">
+                <Icon Name="post" Class="icon-sm"/> Открыть тему
+            </a>
+        </div>
+    </section>
+
+    @if (!string.IsNullOrEmpty(statusMessage))
+    {
+        <div class="alert alert-success mb-3" role="status">@statusMessage</div>
+    }
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-danger mb-3" role="alert">@errorMessage</div>
+    }
+
+    <EditForm Model="Input" method="post" enctype="multipart/form-data" Enhance="false"
+              OnSubmit="HandleSubmit" FormName="postSteps" data-unsaved-guard>
+        <section class="surface steps-panel">
+            <div class="section-head">
+                <h2>Шаги</h2>
+                <span class="steps-count">@stepsLabel</span>
+            </div>
+
+            @if (orderedSteps.Count == 0)
+            {
+                <div class="empty-state steps-empty">
+                    <Icon Name="post"/>
+                    <h3>Шагов пока нет</h3>
+                    <p>Добавьте первый шаг ниже — он сразу появится в теме.</p>
+                </div>
+            }
+            else
+            {
+                <ol class="steps-admin-list">
+                    @for (var i = 0; i < orderedSteps.Count; i++)
+                    {
+                        var step = orderedSteps[i];
+                        var index = i;
+                        <li class="step-admin-row">
+                            <span class="step-admin-order" aria-hidden="true">@(index + 1)</span>
+                            <div class="step-admin-text">
+                                <strong>@step.Title</strong>
+                                @if (!string.IsNullOrWhiteSpace(step.Content))
+                                {
+                                    <p>@Preview(step.Content)</p>
+                                }
+                                @if (step.Images.Count > 0)
+                                {
+                                    <div class="step-admin-images">
+                                        @foreach (var image in step.Images.OrderBy(image => image.SortOrder).ThenBy(image => image.Id))
+                                        {
+                                            <img src="posts/@post.Id/steps/@step.Id/images/@image.Id?size=thumb"
+                                                 alt="@image.FileName" loading="lazy" decoding="async"/>
+                                        }
+                                    </div>
+                                }
+                            </div>
+
+                            @if (deleteStepId == step.Id)
+                            {
+                                <div class="step-admin-confirm" role="group" aria-label="Подтверждение удаления">
+                                    <span>Удалить шаг?</span>
+                                    <button type="submit" name="command" value="delete-step:@step.Id"
+                                            class="btn btn-danger btn-sm">
+                                        Удалить
+                                    </button>
+                                    <a class="btn btn-ghost btn-sm" href="posts/@post.Id/steps">Отмена</a>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="step-admin-actions">
+                                    <button type="submit" name="command" value="move-step:@step.Id:-1"
+                                            class="icon-btn icon-btn-sm" title="Поднять шаг"
+                                            aria-label="Поднять шаг «@step.Title»" disabled="@(index == 0)">
+                                        <Icon Name="arrow-up" Class="icon-sm"/>
+                                    </button>
+                                    <button type="submit" name="command" value="move-step:@step.Id:1"
+                                            class="icon-btn icon-btn-sm" title="Опустить шаг"
+                                            aria-label="Опустить шаг «@step.Title»"
+                                            disabled="@(index == orderedSteps.Count - 1)">
+                                        <Icon Name="arrow-down" Class="icon-sm"/>
+                                    </button>
+                                    <a class="icon-btn icon-btn-sm" href="posts/@post.Id/steps/@step.Id/edit"
+                                       title="Изменить шаг" aria-label="Изменить шаг «@step.Title»">
+                                        <Icon Name="pen" Class="icon-sm"/>
+                                    </a>
+                                    <a class="icon-btn icon-btn-sm is-danger" href="posts/@post.Id/steps?delete=@step.Id"
+                                       title="Удалить шаг" aria-label="Удалить шаг «@step.Title»">
+                                        <Icon Name="trash" Class="icon-sm"/>
+                                    </a>
+                                </div>
+                            }
+                        </li>
+                    }
+                </ol>
+            }
+        </section>
+
+        <section class="surface surface-pad step-add">
+            <h2 class="step-add-title">Новый шаг</h2>
+
+            <DataAnnotationsValidator/>
+            <ValidationSummary class="text-danger" role="alert"/>
+
+            <div class="field">
+                <label class="form-label" for="StepTitle">Заголовок шага</label>
+                <InputText id="StepTitle" class="form-control" @bind-Value="Input.Title" maxlength="200"
+                           placeholder="Например, «Подготовка к работе»"/>
+                <ValidationMessage For="() => Input.Title"/>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="StepContent">Описание шага</label>
+                <InputTextArea id="StepContent" class="form-control" rows="4" maxlength="4000"
+                               @bind-Value="Input.Content"
+                               placeholder="Что сделать на этом шаге, на что обратить внимание"/>
+                <div class="form-text">Переносы строк сохраняются.</div>
+                <ValidationMessage For="() => Input.Content"/>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="StepImages">Изображения</label>
+                <input type="file" id="StepImages" name="Images" class="form-control form-file" multiple
+                       accept=".jpg,.jpeg,.png,.webp,.gif" aria-describedby="step-images-hint"
+                       data-max-bytes="@MaxPostImageBytes"
+                       data-max-files="@limits.MaxPostImagesPerStep"
+                       data-max-files-existing="0"
+                       data-max-label="@MaxPostImageLabel"/>
+                <div class="form-text" id="step-images-hint">
+                    Необязательно. До @limits.MaxPostImagesPerStep изображений на шаг,
+                    каждое не больше @MaxPostImageLabel.
+                    Форматы: JPG, PNG, WebP, GIF.
+                    <span class="file-selection" data-file-hint-for="StepImages"></span>
+                </div>
+                <div class="file-preview" data-file-preview-for="StepImages" hidden></div>
+                @if (!string.IsNullOrEmpty(fileError))
+                {
+                    <div class="text-danger" role="alert">@fileError</div>
+                }
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" name="command" value="add-step" class="btn btn-primary" disabled="@isSaving">
+                    @(isSaving ? "Сохраняем…" : "Добавить шаг")
+                </button>
+                <a class="btn btn-ghost" href="posts/@post.Id">К теме</a>
+            </div>
+        </section>
+    </EditForm>
+}
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    [SupplyParameterFromForm]
+    private StepInput Input { get; set; } = default!;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [SupplyParameterFromQuery(Name = "saved")]
+    public string? Saved { get; set; }
+
+    [SupplyParameterFromQuery(Name = "delete")]
+    public int? DeleteStepIdQuery { get; set; }
+
+    private Post? post;
+    private List<PostStep> orderedSteps = [];
+    private bool isLoading = true;
+    private bool notFound;
+    private bool isSaving;
+    private int? deleteStepId;
+    private SystemSetting limits = new();
+    private string? statusMessage;
+    private string? errorMessage;
+    private string? fileError;
+
+    private long MaxPostImageBytes => SystemSetting.MegabytesToBytes(limits.MaxPostImageSizeMb);
+    private string MaxPostImageLabel => SystemSetting.FormatMegabytes(limits.MaxPostImageSizeMb);
+
+    private string stepsLabel => orderedSteps.Count == 0
+        ? "шагов пока нет"
+        : $"{orderedSteps.Count} {Plural(orderedSteps.Count, "шаг", "шага", "шагов")}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new StepInput();
+        limits = await Settings.GetAsync();
+        post = await LoadPostAsync();
+
+        if (post is null)
+        {
+            notFound = true;
+            isLoading = false;
+            return;
+        }
+
+        orderedSteps = post.Steps
+            .OrderBy(step => step.SortOrder)
+            .ThenBy(step => step.Id)
+            .ToList();
+
+        deleteStepId = DeleteStepIdQuery;
+        statusMessage = Saved switch
+        {
+            "step-added" => "Шаг добавлен.",
+            "step-updated" => "Шаг сохранён.",
+            "step-deleted" => "Шаг удалён.",
+            "step-moved" => "Порядок шагов изменён.",
+            _ => null
+        };
+
+        isLoading = false;
+    }
+
+    private async Task HandleSubmit(EditContext context)
+    {
+        var command = HttpContext?.Request.Form["command"].ToString() ?? string.Empty;
+
+        if (command.StartsWith("delete-step:", StringComparison.Ordinal))
+        {
+            await DeleteStepAsync(command);
+            return;
+        }
+
+        if (command.StartsWith("move-step:", StringComparison.Ordinal))
+        {
+            await MoveStepAsync(command);
+            return;
+        }
+
+        await AddStepAsync(context);
+    }
+
+    private async Task AddStepAsync(EditContext context)
+    {
+        fileError = null;
+        errorMessage = null;
+
+        if (!context.Validate())
+        {
+            return;
+        }
+
+        if (post is null)
+        {
+            return;
+        }
+
+        var files = UploadedImages;
+
+        var validation = ValidateFiles(files, 0);
+        if (validation is not null)
+        {
+            fileError = validation;
+            return;
+        }
+
+        isSaving = true;
+        var savedImages = new List<PostImage>();
+
+        try
+        {
+            var step = new PostStep
+            {
+                PostId = post.Id,
+                Title = Input.Title.Trim(),
+                Content = Input.Content.Trim(),
+                SortOrder = orderedSteps.Count + 1
+            };
+
+            var order = 1;
+            foreach (var file in files)
+            {
+                var stored = await Storage.SavePostImageAsync(file);
+                var image = new PostImage
+                {
+                    FileName = stored.FileName,
+                    StoredName = stored.StoredName,
+                    ContentType = stored.ContentType,
+                    SizeBytes = stored.SizeBytes,
+                    SortOrder = order++
+                };
+
+                savedImages.Add(image);
+                step.Images.Add(image);
+            }
+
+            post.UpdatedAt = DateTimeOffset.UtcNow;
+            post.Steps.Add(step);
+            await DbContext.SaveChangesAsync();
+
+            Logger.LogInformation(
+                "К посту {PostId} добавлен шаг {StepId}, изображений: {ImageCount}",
+                post.Id,
+                step.Id,
+                savedImages.Count);
+
+            NavigationManager.NavigateTo($"posts/{post.Id}/steps?saved=step-added", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось добавить шаг к посту {PostId}", post.Id);
+
+            foreach (var image in savedImages)
+            {
+                Storage.DeletePostImage(image.StoredName);
+            }
+
+            errorMessage = "Не удалось сохранить шаг. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task MoveStepAsync(string command)
+    {
+        if (post is null)
+        {
+            return;
+        }
+
+        var parts = command.Split(':');
+        if (parts.Length != 3
+            || !int.TryParse(parts[1], out var stepId)
+            || !int.TryParse(parts[2], out var delta))
+        {
+            return;
+        }
+
+        var ordered = post.Steps
+            .OrderBy(step => step.SortOrder)
+            .ThenBy(step => step.Id)
+            .ToList();
+
+        var index = ordered.FindIndex(step => step.Id == stepId);
+        var target = index + delta;
+        if (index < 0 || target < 0 || target >= ordered.Count)
+        {
+            NavigationManager.NavigateTo($"posts/{post.Id}/steps", forceLoad: true);
+            return;
+        }
+
+        (ordered[index], ordered[target]) = (ordered[target], ordered[index]);
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            ordered[i].SortOrder = i + 1;
+        }
+
+        post.UpdatedAt = DateTimeOffset.UtcNow;
+        await DbContext.SaveChangesAsync();
+        NavigationManager.NavigateTo($"posts/{post.Id}/steps?saved=step-moved", forceLoad: true);
+    }
+
+    private async Task DeleteStepAsync(string command)
+    {
+        if (post is null)
+        {
+            return;
+        }
+
+        if (!command.StartsWith("delete-step:", StringComparison.Ordinal)
+            || !int.TryParse(command["delete-step:".Length..], out var stepId))
+        {
+            return;
+        }
+
+        var step = post.Steps.FirstOrDefault(item => item.Id == stepId);
+        if (step is null)
+        {
+            NavigationManager.NavigateTo($"posts/{post.Id}/steps", forceLoad: true);
+            return;
+        }
+
+        var storedImages = step.Images.Select(image => image.StoredName).ToList();
+
+        post.Steps.Remove(step);
+        DbContext.PostSteps.Remove(step);
+
+        var remaining = post.Steps
+            .OrderBy(item => item.SortOrder)
+            .ThenBy(item => item.Id)
+            .ToList();
+
+        for (var i = 0; i < remaining.Count; i++)
+        {
+            remaining[i].SortOrder = i + 1;
+        }
+
+        post.UpdatedAt = DateTimeOffset.UtcNow;
+        await DbContext.SaveChangesAsync();
+
+        foreach (var storedName in storedImages)
+        {
+            Storage.DeletePostImage(storedName);
+        }
+
+        NavigationManager.NavigateTo($"posts/{post.Id}/steps?saved=step-deleted", forceLoad: true);
+    }
+
+    private async Task<Post?> LoadPostAsync()
+    {
+        var scope = await UserScope.GetAsync();
+        if (!scope.IsStaff)
+        {
+            return null;
+        }
+
+        return await DbContext.Posts
+            .VisiblePosts(scope)
+            .Include(item => item.Steps)
+                .ThenInclude(step => step.Images)
+            .FirstOrDefaultAsync(item => item.Id == Id);
+    }
+
+    private List<IFormFile> UploadedImages =>
+        HttpContext is not null && HttpContext.Request.HasFormContentType
+            ? HttpContext.Request.Form.Files.GetFiles("Images").Where(file => file.Length > 0).ToList()
+            : [];
+
+    private string? ValidateFiles(List<IFormFile> files, int existingCount)
+    {
+        if (files.Count == 0)
+        {
+            return null;
+        }
+
+        if (existingCount + files.Count > limits.MaxPostImagesPerStep)
+        {
+            return $"На шаг можно добавить не больше {limits.MaxPostImagesPerStep} изображений. У шага уже {existingCount}.";
+        }
+
+        var oversized = files.FirstOrDefault(file => file.Length > MaxPostImageBytes);
+        if (oversized is not null)
+        {
+            return $"Файл «{oversized.FileName}» больше {MaxPostImageLabel}.";
+        }
+
+        var unsupported = files.FirstOrDefault(file =>
+            !UploadedFileStorage.AllowedPostImageExtensions.Contains(
+                Path.GetExtension(file.FileName).ToLowerInvariant()));
+
+        if (unsupported is not null)
+        {
+            return $"Формат файла «{unsupported.FileName}» не поддерживается. Подходят JPG, PNG, WebP и GIF.";
+        }
+
+        return null;
+    }
+
+    private static string Preview(string content)
+    {
+        var single = content.ReplaceLineEndings(" ").Trim();
+        return single.Length <= 140 ? single : $"{single[..140]}…";
+    }
+
+    private static string Plural(int count, string one, string few, string many)
+    {
+        var mod100 = count % 100;
+        if (mod100 is >= 11 and <= 14)
+        {
+            return many;
+        }
+
+        return (count % 10) switch
+        {
+            1 => one,
+            2 or 3 or 4 => few,
+            _ => many
+        };
+    }
+
+    private sealed class StepInput
+    {
+        [Required(ErrorMessage = "Укажите заголовок шага.")]
+        [StringLength(200, ErrorMessage = "Заголовок — не длиннее 200 символов.")]
+        public string Title { get; set; } = "";
+
+        [Required(ErrorMessage = "Опишите, что сделать на шаге.")]
+        [StringLength(4000, ErrorMessage = "Описание — не длиннее 4000 символов.")]
+        public string Content { get; set; } = "";
+    }
+}

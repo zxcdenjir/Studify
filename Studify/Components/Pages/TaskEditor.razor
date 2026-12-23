@@ -1,0 +1,922 @@
+@page "/tasks/new"
+@page "/tasks/{Id:int}/edit"
+@attribute [Authorize(Roles = ApplicationRoles.Teacher + "," + ApplicationRoles.Administrator)]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using System.ComponentModel.DataAnnotations
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager NavigationManager
+@inject UploadedFileStorage Storage
+@inject SystemSettingsService Settings
+@inject UserScopeService UserScope
+@inject AuditLogService Audit
+@inject ILogger<TaskEditor> Logger
+@inject TerminologyService T
+
+<PageTitle>@(Id is null ? "Новое задание" : "Изменение задания") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Управление</span>
+        <h1 class="page-title">@(Id is null ? "Новое задание" : "Изменение задания")</h1>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="@(Id is null ? "tasks" : "tasks/manage")">
+            <span class="icon-back"><Icon Name="arrow-right" Class="icon-sm"/></span>
+            @(Id is null ? "К заданиям" : "Управление заданиями")
+        </a>
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем задание"/>
+}
+else if (notFound)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Задание не найдено</h3>
+        <p>Возможно, его удалили. Вернитесь к списку и выберите другое.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="tasks/manage">Управление заданиями</a>
+    </div>
+}
+else
+{
+    @if (!string.IsNullOrEmpty(statusMessage))
+    {
+        <div class="alert alert-success mb-3" role="status">@statusMessage</div>
+    }
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-danger mb-3" role="alert">@errorMessage</div>
+    }
+
+    <div class="editor-layout">
+        <div class="editor-main">
+            <div class="account-card surface">
+                <EditForm Model="Input" method="post" enctype="multipart/form-data" Enhance="false"
+                          OnSubmit="HandleSubmit" FormName="taskEditor" data-unsaved-guard>
+                    <DataAnnotationsValidator/>
+                    <ValidationSummary class="text-danger" role="alert"/>
+
+                    <div class="field">
+                        <label for="TaskPost" class="form-label">Тема</label>
+                        <InputSelect @bind-Value="Input.PostId" id="TaskPost" class="form-select">
+                            <option value="0">Без привязки к теме</option>
+                            @foreach (var post in posts)
+                            {
+                                <option value="@post.Id">
+                                    «@post.Title» — @post.SectionTitle@(post.IsPublished ? "" : " (черновик)")
+                                </option>
+                            }
+                        </InputSelect>
+                        <div class="form-text">
+                            Необязательно. Привязанная работа появится на странице темы.
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label for="TaskTitle" class="form-label">Название</label>
+                        <InputText @bind-Value="Input.Title" id="TaskTitle" class="form-control"
+                                   maxlength="200" placeholder="Например, «Практическая работа №3»"/>
+                        <ValidationMessage For="() => Input.Title"/>
+                    </div>
+
+                    <div class="field">
+                        <label for="TaskKind" class="form-label">Тип работы</label>
+                        <InputSelect @bind-Value="Input.Kind" id="TaskKind" class="form-select">
+                            <option value="@CourseTaskKind.Assignment">Задание</option>
+                            <option value="@CourseTaskKind.PracticalWork">Практическая работа</option>
+                        </InputSelect>
+                        <div class="form-text">
+                            @T.S("Тип показывается студентам в списке заданий, на странице темы и в журнале.")
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label for="TaskDescription" class="form-label">Описание</label>
+                        <InputTextArea @bind-Value="Input.Description" id="TaskDescription"
+                                       class="form-control" rows="6" maxlength="4000"
+                                       placeholder="Что нужно сделать, какие файлы приложить и на что обратить внимание."/>
+                        <div class="form-text">@T.S("Студенты увидят этот текст в карточке задания.")</div>
+                        <ValidationMessage For="() => Input.Description"/>
+                    </div>
+
+                    <div class="field">
+                        <label for="TaskMaxScore" class="form-label">Максимальный балл</label>
+                        <InputNumber @bind-Value="Input.MaxScore" id="TaskMaxScore" class="form-control"
+                                     min="1" max="1000" step="1"/>
+                        <div class="form-text">Оценка при проверке не может быть выше этого значения.</div>
+                        <ValidationMessage For="() => Input.MaxScore"/>
+                    </div>
+
+                    <div class="field">
+                        <label for="TaskDeadline" class="form-label">
+                            @(Id is null ? "Дедлайн" : T.S("Дедлайн для добавляемых групп"))
+                        </label>
+                        <InputDate Type="InputDateType.DateTimeLocal" @bind-Value="Input.Deadline"
+                                   id="TaskDeadline" class="form-control"/>
+                        <div class="form-text">
+                            @(Id is null
+                                ? T.S("Можно оставить пустым — тогда задание будет без дедлайна.")
+                                : T.S("Применяется только к группам, которые вы отметите впервые. У назначенных групп дедлайн меняется в списке ниже."))
+                        </div>
+                        @if (!string.IsNullOrEmpty(deadlineError))
+                        {
+                            <div class="text-danger" role="alert">@deadlineError</div>
+                        }
+                    </div>
+
+                    <div class="field">
+                        <div class="form-check">
+                            <InputCheckbox @bind-Value="Input.OpenNow" id="TaskOpenNow" class="form-check-input"/>
+                            <label for="TaskOpenNow" class="form-check-label">
+                                @(Id is null ? "Открыть сразу после создания" : T.S("Открыть для добавляемых групп"))
+                            </label>
+                        </div>
+                        <div class="form-text">
+                            @T.S("Если выключить, студенты увидят задание, но не смогут его сдать, пока вы не откроете его.")
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <span class="form-label">Файлы к заданию</span>
+
+                        @if (task is not null && task.Attachments.Count > 0)
+                        {
+                            <div class="current-files">
+                                @foreach (var attachment in task.Attachments.OrderBy(item => item.FileName))
+                                {
+                                    <div class="current-file">
+                                        <a class="file-chip" href="tasks/@task.Id/files/@attachment.Id"
+                                           title="Скачать «@attachment.FileName»">
+                                            <Icon Name="paperclip" Class="icon-sm"/>
+                                            <span class="file-name">@attachment.FileName</span>
+                                            <span class="file-size">@SizeLabel(attachment.SizeBytes)</span>
+                                        </a>
+
+                                        @if (pendingAttachmentDelete == attachment.Id)
+                                        {
+                                            <span class="attachment-confirm">
+                                                <span>Удалить файл?</span>
+                                                <button type="submit" name="command"
+                                                        value="delete-attachment:@attachment.Id"
+                                                        class="btn btn-danger btn-sm" disabled="@isSaving">
+                                                    Удалить
+                                                </button>
+                                                <a class="btn btn-ghost btn-sm" href="tasks/@task.Id/edit">Отмена</a>
+                                            </span>
+                                        }
+                                        else
+                                        {
+                                            <a class="icon-btn icon-btn-sm is-danger"
+                                               href="tasks/@task.Id/edit?deleteAttachment=@attachment.Id"
+                                               title="Удалить файл"
+                                               aria-label="Удалить файл «@attachment.FileName»">
+                                                <Icon Name="trash" Class="icon-sm"/>
+                                            </a>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+
+                        <label for="TaskFiles" class="form-label files-add-label">
+                            @(task is not null && task.Attachments.Count > 0 ? "Добавить файлы" : "Файлы")
+                        </label>
+                        <input type="file" id="TaskFiles" name="Files" class="form-control form-file"
+                               multiple aria-describedby="task-files-hint"
+                               data-max-bytes="@MaxUploadBytes"
+                               data-max-total-bytes="@MaxTaskFilesTotalBytes"
+                               data-max-files="@limits.MaxTaskFiles"
+                               data-max-files-existing="@(task?.Attachments.Count ?? 0)"
+                               data-max-label="@MaxUploadLabel"
+                               data-max-total-label="@MaxTaskFilesTotalLabel"/>
+                        <div class="form-text" id="task-files-hint">
+                            Необязательно: методички, шаблоны, примеры. До @limits.MaxTaskFiles файлов,
+                            каждый не больше @MaxUploadLabel, суммарно до @MaxTaskFilesTotalLabel.
+                            @T.S("Студенты скачают их из карточки задания.")
+                            <span class="file-selection" data-file-hint-for="TaskFiles"></span>
+                        </div>
+                        <div class="file-preview" data-file-preview-for="TaskFiles" hidden></div>
+                        @if (!string.IsNullOrEmpty(fileError))
+                        {
+                            <div class="text-danger" role="alert">@fileError</div>
+                        }
+                    </div>
+
+                    <fieldset class="field">
+                        <legend class="form-label">@T.S("Группы")</legend>
+                        <div class="form-text">
+                            @(Id is null
+                                ? T.S("Отметьте группы, которым назначается задание.")
+                                : T.S("Отметьте группы, которым назначается задание. У уже назначенных групп можно изменить дедлайн и доступность."))
+                            @if (posts.Count > 0)
+                            {
+                                <text> @T.S("Если тема привязана к предмету с ограниченной видимостью, выбирайте только группы этого предмета.")</text>
+                            }
+                        </div>
+                        @if (!string.IsNullOrEmpty(groupError))
+                        {
+                            <div class="text-danger" role="alert">@groupError</div>
+                        }
+
+                        @if (groups.Count == 0)
+                        {
+                            <p class="text-muted mt-2 mb-0">@T.S("Список групп пуст.")</p>
+                        }
+                        else
+                        {
+                            <div class="check-list">
+                                @foreach (var group in groups)
+                                {
+                                    var linked = task is not null && existingLinks.TryGetValue(group.Id, out var link);
+                                    var existingLink = linked ? existingLinks[group.Id] : null;
+                                    <div class="group-row @(linked ? "has-settings" : null)">
+                                        <label class="check-row">
+                                            <input type="checkbox" name="GroupIds" value="@group.Id"
+                                                   checked="@selectedGroupIds.Contains(group.Id)"
+                                                   @onchange="args => ToggleGroup(group.Id, args)"/>
+                                            <span>@group.Name</span>
+                                        </label>
+
+                                        @if (existingLink is not null)
+                                        {
+                                            <div class="group-settings">
+                                                <label class="group-setting">
+                                                    <span>Дедлайн</span>
+                                                    <input type="datetime-local"
+                                                           name="Deadline_@group.Id"
+                                                           value="@DeadlineValue(group.Id, existingLink.Deadline)"
+                                                           class="form-control form-control-sm"/>
+                                                </label>
+                                                <label class="group-open">
+                                                    <input type="checkbox" name="Open_@group.Id" value="true"
+                                                           checked="@OpenValue(group.Id, existingLink.IsOpen)"/>
+                                                    <span>Открыто</span>
+                                                </label>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </fieldset>
+
+                    <div class="form-actions">
+                        <button type="submit" name="command" value="save" class="btn btn-primary"
+                                disabled="@isSaving">
+                            @(isSaving ? "Сохраняем…" : Id is null ? "Создать задание" : "Сохранить")
+                        </button>
+                        <a class="btn btn-ghost" href="@(Id is null ? "tasks" : "tasks/manage")">Отмена</a>
+
+                        @if (task is not null)
+                        {
+                            @if (pendingDelete)
+                            {
+                                <span class="task-delete-confirm">
+                                    <span>Удалить задание?</span>
+                                    <button type="submit" name="command" value="delete"
+                                            class="btn btn-danger btn-sm" disabled="@isSaving">
+                                        Удалить
+                                    </button>
+                                    <a class="btn btn-ghost btn-sm" href="tasks/@task.Id/edit">Отмена</a>
+                                </span>
+                            }
+                            else
+                            {
+                                <a class="btn btn-ghost btn-sm task-delete"
+                                   href="tasks/@task.Id/edit?delete=1">
+                                    <Icon Name="trash" Class="icon-sm"/> Удалить задание
+                                </a>
+                            }
+                        }
+                    </div>
+                </EditForm>
+            </div>
+        </div>
+
+        <aside class="editor-side">
+            <section class="side-card surface surface-pad">
+                <span class="side-label">@T.S("Выбрано групп")</span>
+                <p class="selected-count">@selectedGroupIds.Count <span>из @groups.Count</span></p>
+
+                @if (selectedGroupIds.Count > 0)
+                {
+                    <div class="selected-chips">
+                        @foreach (var group in groups.Where(group => selectedGroupIds.Contains(group.Id)))
+                        {
+                            <span class="chip chip-plain">@group.Name</span>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p class="selected-empty">@T.S("Отметьте хотя бы одну группу — без этого задание не сохранится.")</p>
+                }
+            </section>
+        </aside>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter]
+    public int? Id { get; set; }
+
+    [SupplyParameterFromForm]
+    private TaskInput Input { get; set; } = default!;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [SupplyParameterFromQuery(Name = "saved")]
+    private string? Saved { get; set; }
+
+    [SupplyParameterFromQuery(Name = "delete")]
+    private int? DeleteQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "deleteAttachment")]
+    private int? DeleteAttachmentQuery { get; set; }
+
+    private UserScope scope = Studify.Services.UserScope.Anonymous;
+    private CourseTask? task;
+    private List<GroupOption> groups = [];
+    private List<PostOption> posts = [];
+    private readonly Dictionary<int, TaskGroup> existingLinks = [];
+    private readonly Dictionary<int, DateTimeOffset?> postedDeadlines = [];
+    private readonly Dictionary<int, bool> postedOpen = [];
+    private HashSet<int> selectedGroupIds = [];
+    private bool isLoading = true;
+    private bool notFound;
+    private bool isSaving;
+    private bool pendingDelete;
+    private int? pendingAttachmentDelete;
+    private SystemSetting limits = new();
+    private string? groupError;
+    private string? deadlineError;
+    private string? fileError;
+    private string? errorMessage;
+    private string statusMessage = "";
+
+    private long MaxUploadBytes => SystemSetting.UploadBytes(limits.MaxUploadSizeMb);
+    private string MaxUploadLabel => SystemSetting.UploadLabel(limits.MaxUploadSizeMb);
+    private long MaxTaskFilesTotalBytes => SystemSetting.MegabytesToBytes(limits.MaxTaskFilesTotalMb);
+    private string MaxTaskFilesTotalLabel => SystemSetting.FormatMegabytes(limits.MaxTaskFilesTotalMb);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var isPost = HttpContext?.Request.Method == "POST";
+        var hasBoundInput = Input is not null;
+        Input ??= new TaskInput();
+        scope = await UserScope.GetAsync();
+
+        limits = await Settings.GetAsync();
+
+        pendingDelete = DeleteQuery == 1;
+        pendingAttachmentDelete = DeleteAttachmentQuery is > 0 ? DeleteAttachmentQuery : null;
+
+        groups = await DbContext.Groups
+            .AsNoTracking()
+            .OrderBy(group => group.Name)
+            .Select(group => new GroupOption(group.Id, group.Name))
+            .ToListAsync();
+
+        // Преподаватель привязывает работу только к темам своих предметов;
+        // администратор видит и выбирает все темы.
+        var postsQuery = DbContext.Posts.AsNoTracking();
+        if (!scope.IsAdmin)
+        {
+            postsQuery = postsQuery.Where(post => post.Section!.OwnerId == scope.UserId
+                && post.AuthorId == scope.UserId);
+        }
+
+        posts = await postsQuery
+            .OrderBy(post => post.Section!.SortOrder)
+            .ThenBy(post => post.SectionId)
+            .ThenBy(post => post.Title)
+            .Select(post => new PostOption(
+                post.Id,
+                post.Title,
+                post.Section!.Title,
+                post.Status == PostStatus.Published))
+            .ToListAsync();
+
+        if (Id is int id)
+        {
+            task = await DbContext.CourseTasks
+                .Include(item => item.TaskGroups)
+                .Include(item => item.Attachments)
+                .FirstOrDefaultAsync(item => item.Id == id);
+
+            if (task is null || !scope.CanManageTask(task))
+            {
+                notFound = true;
+                isLoading = false;
+                return;
+            }
+
+            existingLinks.Clear();
+            foreach (var link in task.TaskGroups)
+            {
+                existingLinks[link.GroupId] = link;
+            }
+        }
+
+        if (isPost && HttpContext is not null)
+        {
+            var form = HttpContext.Request.Form;
+
+            // Чекбоксы групп читаем прямо из формы: в статическом SSR @onchange не успевает
+            // сохранить состояние до отправки, и DataAnnotations такого поля не знает.
+            selectedGroupIds = form["GroupIds"]
+                .Select(value => int.TryParse(value, out var groupId) ? groupId : 0)
+                .Where(groupId => groupId > 0)
+                .ToHashSet();
+
+            foreach (var groupId in selectedGroupIds.Concat(existingLinks.Keys))
+            {
+                postedDeadlines[groupId] = ParseLocalDeadline(form[$"Deadline_{groupId}"].ToString());
+                postedOpen[groupId] = form[$"Open_{groupId}"]
+                    .Any(value => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        else if (task is not null)
+        {
+            if (!hasBoundInput)
+            {
+                Input = new TaskInput
+                {
+                    PostId = task.PostId ?? 0,
+                    Title = task.Title,
+                    Kind = task.Kind,
+                    Description = task.Description,
+                    MaxScore = task.MaxScore
+                };
+            }
+
+            selectedGroupIds = existingLinks.Keys.ToHashSet();
+        }
+        else if (!hasBoundInput)
+        {
+            Input = new TaskInput();
+        }
+
+        statusMessage = Saved switch
+        {
+            "updated" => "Изменение сохранено.",
+            "attachment-deleted" => "Файл удалён из задания.",
+            _ => ""
+        };
+
+        isLoading = false;
+    }
+
+    private void ToggleGroup(int groupId, ChangeEventArgs args)
+    {
+        if (args.Value is bool isChecked && isChecked)
+        {
+            selectedGroupIds.Add(groupId);
+        }
+        else
+        {
+            selectedGroupIds.Remove(groupId);
+        }
+
+        if (selectedGroupIds.Count > 0)
+        {
+            groupError = null;
+        }
+    }
+
+    private async Task HandleSubmit(EditContext context)
+    {
+        var command = HttpContext?.Request.Form["command"].ToString() ?? string.Empty;
+
+        if (string.Equals(command, "delete", StringComparison.Ordinal))
+        {
+            await DeleteTaskAsync();
+            return;
+        }
+
+        const string deleteAttachmentPrefix = "delete-attachment:";
+        if (command.StartsWith(deleteAttachmentPrefix, StringComparison.Ordinal)
+            && int.TryParse(command[deleteAttachmentPrefix.Length..], out var attachmentId))
+        {
+            await DeleteAttachmentAsync(attachmentId);
+            return;
+        }
+
+        await SaveAsync(context);
+    }
+
+    private async Task SaveAsync(EditContext context)
+    {
+        errorMessage = null;
+        groupError = null;
+        deadlineError = null;
+        fileError = null;
+        statusMessage = "";
+
+        if (isSaving || !context.Validate())
+        {
+            return;
+        }
+
+        if (!scope.IsStaff)
+        {
+            errorMessage = "Недостаточно прав для управления заданиями.";
+            return;
+        }
+
+        if (task is not null && !scope.CanManageTask(task))
+        {
+            errorMessage = T.S("Это задание принадлежит другому преподавателю.");
+            return;
+        }
+
+        if (selectedGroupIds.Count == 0)
+        {
+            groupError = T.S("Выберите хотя бы одну группу.");
+            return;
+        }
+
+        int? selectedPostId = Input.PostId > 0 ? Input.PostId : null;
+        if (selectedPostId is int postId && !posts.Any(post => post.Id == postId))
+        {
+            errorMessage = "Выберите тему из списка доступных вам предметов или оставьте работу без привязки.";
+            return;
+        }
+
+        if (selectedPostId is int linkedPostId)
+        {
+            var postInfo = await DbContext.Posts
+                .AsNoTracking()
+                .Where(post => post.Id == linkedPostId)
+                .Select(post => new
+                {
+                    post.Title,
+                    post.Section!.VisibleToAllGroups,
+                    GroupIds = post.Section.GroupVisibility.Select(link => link.GroupId).ToList()
+                })
+                .FirstOrDefaultAsync();
+
+            if (postInfo is null)
+            {
+                errorMessage = "Тема не найдена. Обновите страницу и выберите другую.";
+                return;
+            }
+
+            if (!postInfo.VisibleToAllGroups)
+            {
+                var allowed = postInfo.GroupIds.ToHashSet();
+                var unavailable = groups
+                    .Where(group => selectedGroupIds.Contains(group.Id) && !allowed.Contains(group.Id))
+                    .Select(group => group.Name)
+                    .ToList();
+
+                if (unavailable.Count > 0)
+                {
+                    groupError = T.S($"Тема «{postInfo.Title}» доступна не всем группам. Снимите отметку с групп: {string.Join(", ", unavailable)}.");
+                    return;
+                }
+            }
+        }
+
+        var newGroupIds = selectedGroupIds
+            .Where(groupId => !existingLinks.ContainsKey(groupId))
+            .ToList();
+
+        if (newGroupIds.Count > 0 && Input.Deadline is { } deadline && deadline <= DateTimeOffset.Now)
+        {
+            deadlineError = "Дедлайн уже прошёл. Укажите будущую дату или оставьте поле пустым.";
+            return;
+        }
+
+        // Форма отправляется как multipart: файлы приходят в Request.Form.Files.
+        var files = UploadedFiles;
+        var existingCount = task?.Attachments.Count ?? 0;
+
+        if (existingCount + files.Count > limits.MaxTaskFiles)
+        {
+            fileError = $"К заданию можно приложить не больше {limits.MaxTaskFiles} файлов.";
+            return;
+        }
+
+        var oversized = files.FirstOrDefault(file => file.Length > MaxUploadBytes);
+        if (oversized is not null)
+        {
+            fileError = $"Файл «{oversized.FileName}» больше {MaxUploadLabel}.";
+            return;
+        }
+
+        var existingTotal = task?.Attachments.Sum(attachment => attachment.SizeBytes) ?? 0;
+        if (existingTotal + files.Sum(file => file.Length) > MaxTaskFilesTotalBytes)
+        {
+            fileError = $"Суммарный размер файлов задания больше {MaxTaskFilesTotalLabel}. Удалите часть файлов или приложите их к другому заданию.";
+            return;
+        }
+
+        isSaving = true;
+        var savedAttachments = new List<TaskAttachment>();
+
+        try
+        {
+            var courseTask = task;
+
+            if (courseTask is null)
+            {
+                if (string.IsNullOrWhiteSpace(scope.UserId))
+                {
+                    errorMessage = "Не удалось определить пользователя. Войдите заново.";
+                    return;
+                }
+
+                courseTask = new CourseTask
+                {
+                    TeacherId = scope.UserId
+                };
+                DbContext.CourseTasks.Add(courseTask);
+                task = courseTask;
+            }
+
+            courseTask.Title = Input.Title.Trim();
+            courseTask.Kind = Input.Kind;
+            courseTask.Description = Input.Description?.Trim() ?? "";
+            courseTask.MaxScore = Input.MaxScore;
+            courseTask.PostId = selectedPostId;
+
+            // Группы, которые сняли, удаляем вместе со строками TaskGroups.
+            foreach (var link in courseTask.TaskGroups
+                         .Where(link => !selectedGroupIds.Contains(link.GroupId))
+                         .ToList())
+            {
+                courseTask.TaskGroups.Remove(link);
+                DbContext.TaskGroups.Remove(link);
+            }
+
+            // У оставшихся групп обновляем индивидуальные дедлайн и доступность.
+            foreach (var link in courseTask.TaskGroups)
+            {
+                link.Deadline = ResolveDeadline(link.GroupId, link.Deadline);
+                link.IsOpen = ResolveOpen(link.GroupId, link.IsOpen);
+            }
+
+            // Новые группы получают общие значения из полей формы.
+            foreach (var groupId in newGroupIds)
+            {
+                courseTask.TaskGroups.Add(new TaskGroup
+                {
+                    GroupId = groupId,
+                    IsOpen = Input.OpenNow,
+                    // Npgsql принимает в timestamp with time zone только UTC (смещение 0).
+                    Deadline = Input.Deadline?.ToUniversalTime()
+                });
+            }
+
+            // Сначала кладём файлы на диск, потом одной транзакцией пишем задание и строки вложений.
+            foreach (var file in files)
+            {
+                var stored = await Storage.SaveTaskFileAsync(file);
+                var attachment = new TaskAttachment
+                {
+                    FileName = stored.FileName,
+                    StoredName = stored.StoredName,
+                    ContentType = stored.ContentType,
+                    SizeBytes = stored.SizeBytes,
+                    UploadedAt = DateTimeOffset.UtcNow
+                };
+
+                savedAttachments.Add(attachment);
+                courseTask.Attachments.Add(attachment);
+                DbContext.TaskAttachments.Add(attachment);
+            }
+
+            await DbContext.SaveChangesAsync();
+
+            await Audit.RecordAsync(
+                scope,
+                Id is null ? "task.created" : "task.updated",
+                "task",
+                courseTask.Id.ToString(),
+                T.S($"Задание «{courseTask.Title}»; групп: {selectedGroupIds.Count}; вложений: {savedAttachments.Count}."));
+
+            if (Id is null)
+            {
+                Logger.LogInformation(
+                    "Создано задание {TaskId} для групп {GroupIds}, файлов: {FileCount}",
+                    courseTask.Id,
+                    string.Join(", ", selectedGroupIds),
+                    savedAttachments.Count);
+
+                NavigationManager.NavigateTo("tasks/manage?saved=created", forceLoad: true);
+            }
+            else
+            {
+                Logger.LogInformation(
+                    "Изменено задание {TaskId}, группы {GroupIds}, добавлено файлов: {FileCount}",
+                    courseTask.Id,
+                    string.Join(", ", selectedGroupIds),
+                    savedAttachments.Count);
+
+                NavigationManager.NavigateTo($"tasks/{courseTask.Id}/edit?saved=updated", forceLoad: true);
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось сохранить задание {TaskId}", Id);
+
+            // Чистим новые файлы, чтобы на диске не оставалось мусора без строк в БД.
+            foreach (var attachment in savedAttachments)
+            {
+                Storage.DeleteTaskFile(attachment.StoredName);
+            }
+
+            errorMessage = "Не удалось сохранить задание. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task DeleteAttachmentAsync(int attachmentId)
+    {
+        if (isSaving || task is null)
+        {
+            return;
+        }
+
+        errorMessage = null;
+        pendingAttachmentDelete = null;
+
+        var attachment = task.Attachments.FirstOrDefault(item => item.Id == attachmentId);
+        if (attachment is null)
+        {
+            errorMessage = "Файл уже удалён. Обновите страницу.";
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            var storedName = attachment.StoredName;
+
+            task.Attachments.Remove(attachment);
+            DbContext.TaskAttachments.Remove(attachment);
+            await DbContext.SaveChangesAsync();
+            Storage.DeleteTaskFile(storedName);
+
+            NavigationManager.NavigateTo($"tasks/{task.Id}/edit?saved=attachment-deleted", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось удалить файл {AttachmentId} задания {TaskId}", attachmentId, task.Id);
+            errorMessage = "Не удалось удалить файл. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task DeleteTaskAsync()
+    {
+        if (isSaving || task is null)
+        {
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            var attachmentFiles = await DbContext.TaskAttachments
+                .AsNoTracking()
+                .Where(attachment => attachment.TaskId == task.Id)
+                .Select(attachment => attachment.StoredName)
+                .ToListAsync();
+
+            var submissionFiles = await DbContext.TaskSubmissions
+                .AsNoTracking()
+                .Where(submission => submission.TaskId == task.Id)
+                .Select(submission => submission.StoredName)
+                .ToListAsync();
+
+            var deletedTaskId = task.Id;
+            var deletedTaskTitle = task.Title;
+            DbContext.CourseTasks.Remove(task);
+            await DbContext.SaveChangesAsync();
+
+            await Audit.RecordAsync(
+                scope,
+                "task.deleted",
+                "task",
+                deletedTaskId.ToString(),
+                $"Удалено задание «{deletedTaskTitle}»; вложений: {attachmentFiles.Count}; сдач: {submissionFiles.Count}.");
+
+            foreach (var storedName in attachmentFiles)
+            {
+                Storage.DeleteTaskFile(storedName);
+            }
+
+            foreach (var storedName in submissionFiles)
+            {
+                Storage.DeleteSubmission(storedName);
+            }
+
+            NavigationManager.NavigateTo("tasks/manage?saved=deleted", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось удалить задание {TaskId}", task.Id);
+            errorMessage = "Не удалось удалить задание. Попробуйте ещё раз.";
+            pendingDelete = false;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private string DeadlineValue(int groupId, DateTimeOffset? existing)
+    {
+        var value = postedDeadlines.TryGetValue(groupId, out var posted) ? posted : existing;
+        return value is { } deadline
+            ? deadline.ToLocalTime().ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture)
+            : "";
+    }
+
+    private bool OpenValue(int groupId, bool existing) =>
+        postedOpen.TryGetValue(groupId, out var posted) ? posted : existing;
+
+    private DateTimeOffset? ResolveDeadline(int groupId, DateTimeOffset? existing) =>
+        postedDeadlines.TryGetValue(groupId, out var posted) ? posted : existing;
+
+    private bool ResolveOpen(int groupId, bool existing) =>
+        postedOpen.TryGetValue(groupId, out var posted) ? posted : existing;
+
+    private static DateTimeOffset? ParseLocalDeadline(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        return DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var value)
+            ? value.ToUniversalTime()
+            : null;
+    }
+
+    private static string SizeLabel(long bytes)
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} Б";
+        }
+
+        return bytes < 1024 * 1024
+            ? $"{(bytes / 1024.0).ToString("0.#", Ru)} КБ"
+            : $"{(bytes / (1024.0 * 1024.0)).ToString("0.#", Ru)} МБ";
+    }
+
+    private List<IFormFile> UploadedFiles =>
+        HttpContext is not null && HttpContext.Request.HasFormContentType
+            ? HttpContext.Request.Form.Files.GetFiles("Files").Where(file => file.Length > 0).ToList()
+            : [];
+
+    private sealed record GroupOption(int Id, string Name);
+
+    private sealed record PostOption(int Id, string Title, string SectionTitle, bool IsPublished);
+
+    private sealed class TaskInput
+    {
+        public int PostId { get; set; }
+
+        [Required(ErrorMessage = "Укажите название задания.")]
+        [StringLength(200, ErrorMessage = "Название должно содержать не более 200 символов.")]
+        public string Title { get; set; } = "";
+
+        public CourseTaskKind Kind { get; set; } = CourseTaskKind.Assignment;
+
+        [StringLength(4000, ErrorMessage = "Описание должно содержать не более 4000 символов.")]
+        public string? Description { get; set; }
+
+        [Range(1, 1000, ErrorMessage = "Максимальный балл должен быть от 1 до 1000.")]
+        public int MaxScore { get; set; } = 100;
+
+        public DateTimeOffset? Deadline { get; set; }
+
+        public bool OpenNow { get; set; } = true;
+    }
+}

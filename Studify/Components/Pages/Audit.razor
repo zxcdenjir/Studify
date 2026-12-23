@@ -1,0 +1,271 @@
+@page "/audit"
+@attribute [Authorize(Policy = ApplicationPolicies.AdminOnly)]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+
+@inject ApplicationDbContext DbContext
+@inject ILogger<Audit> Logger
+@inject TerminologyService T
+
+<PageTitle>Журнал действий — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Администрирование</span>
+        <h1 class="page-title">Журнал действий</h1>
+        <p class="page-lead">@T.S("Кто и какие изменения вносил: пользователи, группы, предметы, задания и настройки.")</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="users">
+            <Icon Name="users" Class="icon-sm"/> Пользователи
+        </a>
+        <a class="btn btn-ghost" href="groups">
+            <Icon Name="grid" Class="icon-sm"/> @T.S("Группы")
+        </a>
+        <a class="btn btn-ghost" href="cabinet">
+            <Icon Name="user" Class="icon-sm"/> В кабинет
+        </a>
+    </div>
+</section>
+
+@if (loadFailed)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Не удалось загрузить журнал</h3>
+        <p>Сервер не ответил. Обновите страницу и попробуйте ещё раз.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="audit">Повторить</a>
+    </div>
+}
+else
+{
+    <form class="audit-filters surface surface-pad" method="get" action="audit">
+        <div class="audit-filter-field">
+            <label for="AuditSearch" class="form-label">Поиск</label>
+            <input type="search" id="AuditSearch" name="q" class="form-control form-control-sm"
+                   value="@Search" placeholder="Кто, действие или объект"/>
+        </div>
+        <div class="audit-filter-actions">
+            <button type="submit" class="btn btn-primary btn-sm">Найти</button>
+            @if (!string.IsNullOrWhiteSpace(Search))
+            {
+                <a class="btn btn-ghost btn-sm" href="audit">Сбросить</a>
+            }
+        </div>
+    </form>
+
+    <div class="manage-summary">
+        <span class="chip chip-plain">Записей: @total</span>
+        <span class="chip tone-mint">Показаны последние действия</span>
+    </div>
+
+    @if (entries.Count == 0)
+    {
+        <div class="empty-state surface">
+            <Icon Name="shield"/>
+            <h3>Записей пока нет</h3>
+            <p>
+                @(string.IsNullOrWhiteSpace(Search)
+                    ? T.S("Журнал заполнится после первых изменений пользователей, групп, предметов и настроек.")
+                    : "По запросу ничего не найдено. Измените поиск или сбросьте фильтр.")
+            </p>
+            @if (!string.IsNullOrWhiteSpace(Search))
+            {
+                <a class="btn btn-ghost btn-sm mt-3" href="audit">Показать все</a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="audit-table-wrap surface">
+            <table class="audit-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Когда</th>
+                        <th scope="col">Кто</th>
+                        <th scope="col">Действие</th>
+                        <th scope="col">Объект</th>
+                        <th scope="col">Подробности</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var entry in entries)
+                    {
+                        <tr>
+                            <td class="audit-date">@FormatDate(entry.Timestamp)</td>
+                            <td class="audit-actor">
+                                <span class="avatar avatar-sm">@Initial(entry.ActorName)</span>
+                                <span>@entry.ActorName</span>
+                            </td>
+                            <td>
+                                <span class="chip @ActionTone(entry.Action)">@T.S(ActionLabel(entry.Action))</span>
+                            </td>
+                            <td class="audit-entity">
+                                @T.S(EntityLabel(entry.EntityType))
+                                @if (!string.IsNullOrWhiteSpace(entry.EntityId))
+                                {
+                                    <small>#@entry.EntityId</small>
+                                }
+                            </td>
+                            <td class="audit-details">@entry.Details</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        @if (totalPages > 1)
+        {
+            <nav class="pager audit-pager" aria-label="Страницы журнала">
+                @if (currentPage > 1)
+                {
+                    <a class="btn btn-ghost btn-sm" href="@PageUrl(currentPage - 1)">
+                        <Icon Name="arrow-right" Class="icon-sm pager-back"/> Назад
+                    </a>
+                }
+                else
+                {
+                    <span class="btn btn-ghost btn-sm" aria-disabled="true">
+                        <Icon Name="arrow-right" Class="icon-sm pager-back"/> Назад
+                    </span>
+                }
+                <span class="pager-info">Страница @currentPage из @totalPages</span>
+                @if (currentPage < totalPages)
+                {
+                    <a class="btn btn-ghost btn-sm" href="@PageUrl(currentPage + 1)">
+                        Вперёд <Icon Name="arrow-right" Class="icon-sm"/>
+                    </a>
+                }
+                else
+                {
+                    <span class="btn btn-ghost btn-sm" aria-disabled="true">
+                        Вперёд <Icon Name="arrow-right" class="icon-sm"/>
+                    </span>
+                }
+            </nav>
+        }
+    }
+}
+
+@code {
+    private const int PageSize = 50;
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter, SupplyParameterFromQuery(Name = "q")]
+    public string? Search { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    private List<AuditLogEntry> entries = [];
+    private int total;
+    private int currentPage = 1;
+    private int totalPages = 1;
+    private bool loadFailed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var query = DbContext.AuditLogs.AsNoTracking();
+            var term = Search?.Trim();
+            if (!string.IsNullOrEmpty(term))
+            {
+                var lowered = term.ToLower();
+                query = query.Where(entry =>
+                    entry.ActorName.ToLower().Contains(lowered)
+                    || entry.Action.ToLower().Contains(lowered)
+                    || entry.EntityType.ToLower().Contains(lowered)
+                    || (entry.EntityId != null && entry.EntityId.ToLower().Contains(lowered))
+                    || entry.Details.ToLower().Contains(lowered));
+            }
+
+            total = await query.CountAsync();
+            totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)PageSize));
+            currentPage = Math.Clamp(PageQuery ?? 1, 1, totalPages);
+            entries = await query
+                .OrderByDescending(entry => entry.Timestamp)
+                .ThenByDescending(entry => entry.Id)
+                .Skip((currentPage - 1) * PageSize)
+                .Take(PageSize)
+                .ToListAsync();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить журнал действий");
+            loadFailed = true;
+        }
+    }
+
+    private string PageUrl(int targetPage)
+    {
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(Search))
+        {
+            query.Add($"q={Uri.EscapeDataString(Search.Trim())}");
+        }
+
+        query.Add($"page={targetPage}");
+        return "audit?" + string.Join("&", query);
+    }
+
+    private static string FormatDate(DateTimeOffset value) =>
+        value.ToLocalTime().ToString("d MMM yyyy, HH:mm:ss", Ru);
+
+    private static string Initial(string name)
+    {
+        var source = string.IsNullOrWhiteSpace(name) ? "?" : name.Trim();
+        return char.ToUpperInvariant(source[0]).ToString();
+    }
+
+    private static string ActionLabel(string action) => action switch
+    {
+        "group.created" => "Группа создана",
+        "group.updated" => "Группа изменена",
+        "group.deleted" => "Группа удалена",
+        "user.deleted" => "Пользователь удалён",
+        "user.created_admin" => "Администратор создан",
+        "user.password_reset" => "Пароль сброшен",
+        "settings.updated" => "Настройки изменены",
+        "section.created" => "Предмет создан",
+        "section.updated" => "Предмет изменён",
+        "section.deleted" => "Предмет удалён",
+        "task.created" => "Задание создано",
+        "task.updated" => "Задание изменено",
+        "task.deleted" => "Задание удалено",
+        "post.created" => "Тема создана",
+        "post.updated" => "Тема изменена",
+        "post.deleted" => "Тема удалена",
+        "video.created" => "Видеоролик добавлен",
+        "video.updated" => "Видеоролик изменён",
+        "video.deleted" => "Видеоролик удалён",
+        "transfer.imported" => "Импорт данных",
+        "transfer.exported" => "Экспорт данных",
+        "setup.completed" => "Первичная настройка",
+        _ => action
+    };
+
+    private static string ActionTone(string action) => action switch
+    {
+        "user.deleted" or "group.deleted" or "section.deleted" or "task.deleted" or "post.deleted" or "video.deleted" => "tone-rose",
+        "settings.updated" or "user.password_reset" => "tone-amber",
+        "group.created" or "section.created" or "task.created" or "post.created" or "video.created" or "user.created_admin" => "tone-mint",
+        _ => "tone-sky"
+    };
+
+    private static string EntityLabel(string entityType) => entityType switch
+    {
+        "user" => "Пользователь",
+        "group" => "Группа",
+        "settings" => "Настройки",
+        "transfer" => "Импорт/экспорт",
+        "section" => "Предмет",
+        "task" => "Задание",
+        "post" => "Тема",
+        "video" => "Видеоролик",
+        _ => entityType
+    };
+}

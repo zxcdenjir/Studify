@@ -1,0 +1,150 @@
+/* Список шагов поста: номер, текст, превью изображений и действия. */
+
+.steps-panel {
+    overflow: hidden;
+    margin-bottom: 16px;
+}
+
+.steps-panel .section-head {
+    padding: 16px 18px 0;
+}
+
+.steps-count {
+    font-size: 12.5px;
+    color: var(--ink-400);
+    font-variant-numeric: tabular-nums;
+}
+
+.steps-empty {
+    padding: 26px 18px;
+    text-align: center;
+}
+
+.steps-admin-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.step-admin-row {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    gap: 14px;
+    align-items: start;
+    padding: 14px 18px;
+    transition: background-color var(--m-in) var(--ease);
+}
+
+.step-admin-row + .step-admin-row {
+    border-top: 1px solid var(--line);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .step-admin-row:hover {
+        background: var(--surface-raised);
+    }
+}
+
+.step-admin-order {
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-400);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.step-admin-text {
+    min-width: 0;
+}
+
+.step-admin-text strong {
+    display: block;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.step-admin-text p {
+    display: -webkit-box;
+    margin: 3px 0 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    color: var(--ink-500);
+    font-size: 13px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.step-admin-images {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.step-admin-images img {
+    display: block;
+    width: 54px;
+    height: 54px;
+    object-fit: cover;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-sunken);
+}
+
+.step-admin-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.step-admin-actions .icon-btn:disabled {
+    opacity: .35;
+    pointer-events: none;
+}
+
+.step-admin-actions .icon-btn.is-danger:hover {
+    background: var(--red-pen-soft);
+    color: var(--red-pen);
+}
+
+.step-admin-confirm {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+}
+
+.step-admin-confirm > span {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--red-pen);
+}
+
+.step-add {
+    margin-bottom: 24px;
+}
+
+.step-add-title {
+    margin: 0 0 16px;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+}
+
+@media (max-width: 720px) {
+    .step-admin-row {
+        grid-template-columns: 24px minmax(0, 1fr);
+        gap: 10px 12px;
+        padding: 14px;
+    }
+
+    .step-admin-actions,
+    .step-admin-confirm {
+        grid-column: 1 / -1;
+        justify-content: flex-end;
+    }
+}

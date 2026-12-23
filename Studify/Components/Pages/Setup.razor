@@ -1,0 +1,471 @@
+@page "/setup"
+@rendermode InteractiveServer
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.JSInterop
+@using Studify.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SystemSettingsService Settings
+@inject ApplicationState AppState
+@inject TerminologyService T
+@inject AuditLogService Audit
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JS
+@inject ILogger<Setup> Logger
+
+<PageTitle>Первичная настройка — Studify</PageTitle>
+
+<section class="page-head setup-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Первый запуск</span>
+        <h1 class="page-title">Настройка Studify</h1>
+        <p class="page-lead">Несколько шагов — и платформой можно пользоваться. Любой шаг, кроме администратора, можно пропустить и вернуться к нему позже.</p>
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="Проверяем настройку…"/>
+}
+else if (completedAlready)
+{
+    <div class="empty-state surface">
+        <Icon Name="check"/>
+        <h3>Первичная настройка уже завершена</h3>
+        <p>Войдите в учётную запись администратора, чтобы продолжить работу.</p>
+        <a class="btn btn-primary btn-sm mt-3" href="Account/Login">Перейти ко входу</a>
+    </div>
+}
+else if (loginRequired)
+{
+    <div class="empty-state surface">
+        <Icon Name="shield"/>
+        <h3>Нужен вход администратора</h3>
+        <p>Администратор уже создан. Войдите под ним, чтобы продолжить настройку.</p>
+        <a class="btn btn-primary btn-sm mt-3" href="Account/Login?ReturnUrl=%2Fsetup">Войти</a>
+    </div>
+}
+else
+{
+    <SetupProgress CurrentStep="@step"/>
+
+    <div class="setup-card surface surface-pad">
+        <h2 id="@StepHeadingId" class="setup-step-title" tabindex="-1">@StepTitle(step)</h2>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert alert-danger mb-3" role="alert">@errorMessage</div>
+        }
+
+        @if (step == 1)
+        {
+            @if (adminExists)
+            {
+                <div class="setup-done-card">
+                    <span class="setup-done-icon"><Icon Name="shield" Class="icon-sm"/></span>
+                    <div>
+                        <strong>Администратор уже создан</strong>
+                        <p>@adminName <span class="setup-muted">· @adminEmail</span></p>
+                    </div>
+                </div>
+                <div class="setup-actions">
+                    <button type="button" class="btn btn-primary" disabled="@isBusy" @onclick="() => SetStepAsync(2)">
+                        Далее <Icon Name="arrow-right" Class="icon-sm"/>
+                    </button>
+                </div>
+            }
+            else
+            {
+                <p class="setup-intro">Создайте первую учётную запись администратора: она получит полный доступ к управлению платформой.</p>
+                <EditForm Model="adminInput" FormName="setupAdmin" OnValidSubmit="CreateAdminAsync">
+                    <DataAnnotationsValidator/>
+                    <ValidationSummary class="text-danger" role="alert"/>
+
+                    <div class="field">
+                        <label for="SetupAdminName" class="form-label">ФИО администратора</label>
+                        <InputText id="SetupAdminName" class="form-control" @bind-Value="adminInput.FullName"
+                                   autocomplete="name" placeholder="Например, Иванов Иван Иванович"/>
+                        <ValidationMessage For="() => adminInput.FullName"/>
+                    </div>
+                    <div class="field">
+                        <label for="SetupAdminEmail" class="form-label">Email (логин)</label>
+                        <InputText id="SetupAdminEmail" class="form-control" @bind-Value="adminInput.Email"
+                                   type="email" autocomplete="email" autocapitalize="none" spellcheck="false"
+                                   placeholder="admin@example.ru"/>
+                        <ValidationMessage For="() => adminInput.Email"/>
+                    </div>
+                    <div class="setup-password-grid">
+                        <div class="field">
+                            <label for="SetupAdminPassword" class="form-label">Пароль</label>
+                            <InputText id="SetupAdminPassword" class="form-control" @bind-Value="adminInput.Password"
+                                       type="password" autocomplete="new-password"/>
+                            <div class="form-text">Не короче 6 символов: заглавная, строчная буква, цифра и спецсимвол.</div>
+                            <ValidationMessage For="() => adminInput.Password"/>
+                        </div>
+                        <div class="field">
+                            <label for="SetupAdminPasswordConfirm" class="form-label">Повторите пароль</label>
+                            <InputText id="SetupAdminPasswordConfirm" class="form-control" @bind-Value="adminInput.ConfirmPassword"
+                                       type="password" autocomplete="new-password"/>
+                            <ValidationMessage For="() => adminInput.ConfirmPassword"/>
+                        </div>
+                    </div>
+                    <div class="setup-actions">
+                        <button type="submit" class="btn btn-primary" disabled="@isBusy">
+                            @(isBusy ? "Создаём…" : "Создать администратора")
+                        </button>
+                    </div>
+                </EditForm>
+            }
+        }
+        else if (step == 2)
+        {
+            <p class="setup-intro">Выберите привычные термины. Они будут использоваться во всём интерфейсе, а переключить их можно будет позже в настройках.</p>
+            <div class="setup-mode-grid" role="radiogroup" aria-label="Терминология интерфейса">
+                <label class="setup-mode-card @(selectedMode == TerminologyMode.GroupsTeachers ? "is-selected" : null)">
+                    <input type="radio" name="SetupTerminology" value="@((int)TerminologyMode.GroupsTeachers)"
+                           checked="@(selectedMode == TerminologyMode.GroupsTeachers)"
+                           @onchange="() => selectedMode = TerminologyMode.GroupsTeachers"/>
+                    <span class="setup-mode-body">
+                        <strong>Группы, преподаватели, студенты</strong>
+                        <small>Подходит для колледжа, техникума или вуза.</small>
+                    </span>
+                </label>
+                <label class="setup-mode-card @(selectedMode == TerminologyMode.ClassesTeachers ? "is-selected" : null)">
+                    <input type="radio" name="SetupTerminology" value="@((int)TerminologyMode.ClassesTeachers)"
+                           checked="@(selectedMode == TerminologyMode.ClassesTeachers)"
+                           @onchange="() => selectedMode = TerminologyMode.ClassesTeachers"/>
+                    <span class="setup-mode-body">
+                        <strong>Классы, учителя, ученики</strong>
+                        <small>Подходит для школы или кружка.</small>
+                    </span>
+                </label>
+            </div>
+            <div class="setup-term-preview" aria-live="polite">
+                @if (selectedMode == TerminologyMode.ClassesTeachers)
+                {
+                    <strong>Пример в интерфейсе</strong>
+                    <p>«Учебные классы», «Учитель назначил задание классу», «Ученик отправил работу».</p>
+                }
+                else
+                {
+                    <strong>Пример в интерфейсе</strong>
+                    <p>«Учебные группы», «Преподаватель назначил задание группе», «Студент отправил работу».</p>
+                }
+            </div>
+            <div class="setup-actions">
+                <button type="button" class="btn btn-ghost" disabled="@isBusy" @onclick="() => SetStepAsync(1)">Назад</button>
+                <button type="button" class="btn btn-primary" disabled="@isBusy" @onclick="SaveTerminologyAsync">
+                    @(isBusy ? "Сохраняем…" : "Сохранить и продолжить")
+                </button>
+            </div>
+        }
+        else if (step == 3)
+        {
+            <p class="setup-intro">
+                @(selectedMode == TerminologyMode.ClassesTeachers
+                    ? "Добавьте учителей списком."
+                    : "Добавьте преподавателей списком.")
+                Аккаунты создаются сразу; пароли можно сгенерировать автоматически.
+                Этот шаг можно пропустить и добавить их позже.
+            </p>
+            <BulkTeachersEditor/>
+            <div class="setup-actions">
+                <button type="button" class="btn btn-ghost" @onclick="() => SetStepAsync(2)">Назад</button>
+                <button type="button" class="btn btn-primary" @onclick="() => SetStepAsync(4)">Далее</button>
+            </div>
+        }
+        else if (step == 4)
+        {
+            <p class="setup-intro">
+                Добавьте @(selectedMode == TerminologyMode.ClassesTeachers ? "классы" : "группы") списком — по одному названию в строке.
+                Этот шаг тоже можно пропустить и дополнить список позже.
+            </p>
+            <BulkGroupsEditor SchoolMode="@(selectedMode == TerminologyMode.ClassesTeachers)"/>
+            <div class="setup-actions">
+                <button type="button" class="btn btn-ghost" @onclick="() => SetStepAsync(3)">Назад</button>
+                <button type="button" class="btn btn-primary" @onclick="() => SetStepAsync(5)">Далее</button>
+            </div>
+        }
+        else
+        {
+            <p class="setup-intro">
+                Если вы переносите данные из другой установки Studify, импортируйте ZIP-архив экспорта. Можно выбрать нужные разделы
+                и режим импорта. Импорт необязателен — его можно сделать позже в разделе «Импорт и экспорт».
+            </p>
+            <div class="setup-import-card">
+                <span class="setup-done-icon"><Icon Name="upload" Class="icon-sm"/></span>
+                <div>
+                    <strong>Импорт данных из ZIP</strong>
+                    <p>@T.S("Пользователи, учебные группы, предметы, темы, видео, задания, сдачи и настройки.")</p>
+                </div>
+                <a class="btn btn-ghost" href="setup/import">
+                    <Icon Name="download" Class="icon-sm"/> Перейти к импорту
+                </a>
+            </div>
+            <div class="setup-actions">
+                <button type="button" class="btn btn-ghost" disabled="@isBusy" @onclick="() => SetStepAsync(4)">Назад</button>
+                <button type="button" class="btn btn-primary" disabled="@isBusy" @onclick="CompleteAsync">
+                    @(isBusy ? "Завершаем…" : "Завершить настройку")
+                </button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private AdminInput adminInput = new();
+    private ApplicationUser? admin;
+    private bool isLoading = true;
+    private bool completedAlready;
+    private bool loginRequired;
+    private bool adminExists;
+    private bool isBusy;
+    private int step = 1;
+    private TerminologyMode selectedMode = TerminologyMode.GroupsTeachers;
+    private string adminName = string.Empty;
+    private string adminEmail = string.Empty;
+    private string? errorMessage;
+
+    private string StepHeadingId => $"setup-step-{step}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AppState.SetupCompleted)
+        {
+            completedAlready = true;
+            isLoading = false;
+            return;
+        }
+
+        try
+        {
+            var admins = await UserManager.GetUsersInRoleAsync(ApplicationRoles.Administrator);
+            admin = admins.FirstOrDefault();
+            adminExists = admin is not null;
+            if (admin is not null)
+            {
+                adminName = string.IsNullOrWhiteSpace(admin.FullName) ? "Администратор" : admin.FullName;
+                adminEmail = admin.Email ?? admin.UserName ?? string.Empty;
+                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+                var isAdmin = authState.User.Identity?.IsAuthenticated == true
+                    && authState.User.IsInRole(ApplicationRoles.Administrator);
+                if (!isAdmin)
+                {
+                    loginRequired = true;
+                    isLoading = false;
+                    return;
+                }
+            }
+
+            var settings = await Settings.GetAsync();
+            selectedMode = settings.TerminologyMode;
+            step = adminExists ? 2 : 1;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить состояние мастера настройки");
+            errorMessage = "Не удалось загрузить данные настройки. Обновите страницу.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private string StepTitle(int number) => number switch
+    {
+        1 => "Администратор",
+        2 => "Терминология",
+        3 => T.S("Преподаватели"),
+        4 => T.S("Группы"),
+        _ => "Импорт и завершение"
+    };
+
+    private async Task SetStepAsync(int target)
+    {
+        errorMessage = null;
+        step = Math.Clamp(target, 1, SetupProgress.TotalSteps);
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            await JS.InvokeVoidAsync("studifySetup.focusHeading", StepHeadingId);
+        }
+        catch
+        {
+            // Фокус — улучшение доступности, не критичное для работы мастера.
+        }
+    }
+
+    private async Task CreateAdminAsync()
+    {
+        if (isBusy)
+        {
+            return;
+        }
+
+        errorMessage = null;
+        isBusy = true;
+        try
+        {
+            var existingAdmins = await UserManager.GetUsersInRoleAsync(ApplicationRoles.Administrator);
+            if (existingAdmins.Count > 0)
+            {
+                AppState.SetHasAdministrator(true);
+                NavigationManager.NavigateTo("Account/Login?setup=admin&ReturnUrl=%2Fsetup", forceLoad: true);
+                return;
+            }
+
+            var email = adminInput.Email.Trim();
+            var fullName = adminInput.FullName.Trim();
+            if (await UserManager.FindByEmailAsync(email) is not null)
+            {
+                errorMessage = "Пользователь с такой почтой уже существует.";
+                return;
+            }
+
+            var user = new ApplicationUser
+            {
+                UserName = email,
+                Email = email,
+                FullName = fullName,
+                EmailConfirmed = true,
+                IsPrimaryAdmin = true
+            };
+            var result = await UserManager.CreateAsync(user, adminInput.Password);
+            if (!result.Succeeded)
+            {
+                errorMessage = string.Join(" ", result.Errors.Select(error => error.Description));
+                return;
+            }
+
+            var roleResult = await UserManager.AddToRoleAsync(user, ApplicationRoles.Administrator);
+            if (!roleResult.Succeeded)
+            {
+                await UserManager.DeleteAsync(user);
+                errorMessage = string.Join(" ", roleResult.Errors.Select(error => error.Description));
+                return;
+            }
+
+            admin = user;
+            adminExists = true;
+            adminName = fullName;
+            adminEmail = email;
+            adminInput = new AdminInput();
+            AppState.SetHasAdministrator(true);
+            NavigationManager.NavigateTo("Account/Login?setup=admin&ReturnUrl=%2Fsetup", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось создать администратора при настройке");
+            errorMessage = "Не удалось создать администратора. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task SaveTerminologyAsync()
+    {
+        if (isBusy)
+        {
+            return;
+        }
+
+        errorMessage = null;
+        isBusy = true;
+        try
+        {
+            var current = await Settings.GetAsync();
+            await Settings.UpdateAsync(
+                new SystemSettingsUpdate(
+                    current.MaxUploadSizeMb,
+                    current.MaxTaskFiles,
+                    current.MaxTaskFilesTotalMb,
+                    current.MaxVideoSizeMb,
+                    current.MaxPostImageSizeMb,
+                    current.MaxPostImagesPerStep,
+                    selectedMode,
+                    current.RegistrationMode,
+                    current.RegistrationInviteCode),
+                admin?.Id);
+            AppState.SetTerminologyMode(selectedMode);
+            await SetStepAsync(3);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось сохранить терминологию при настройке");
+            errorMessage = "Не удалось сохранить настройку терминов. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task CompleteAsync()
+    {
+        if (isBusy)
+        {
+            return;
+        }
+
+        errorMessage = null;
+        isBusy = true;
+        try
+        {
+            if (admin is null)
+            {
+                var admins = await UserManager.GetUsersInRoleAsync(ApplicationRoles.Administrator);
+                admin = admins.FirstOrDefault();
+            }
+
+            if (admin is null)
+            {
+                isBusy = false;
+                errorMessage = "Сначала создайте администратора.";
+                await SetStepAsync(1);
+                return;
+            }
+
+            await Settings.CompleteSetupAsync(admin.Id);
+            AppState.SetSetupCompleted(true);
+            await Audit.RecordAsync(
+                admin.Id,
+                admin.FullName,
+                "setup.completed",
+                "settings",
+                "1",
+                "Первичная настройка Studify завершена.");
+            NavigationManager.NavigateTo("/", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось завершить первичную настройку");
+            errorMessage = "Не удалось завершить настройку. Попробуйте ещё раз.";
+            isBusy = false;
+        }
+    }
+
+    private sealed class AdminInput
+    {
+        [Required(ErrorMessage = "Укажите ФИО администратора.")]
+        [StringLength(150, ErrorMessage = "ФИО — не длиннее 150 символов.")]
+        public string FullName { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Укажите Email.")]
+        [EmailAddress(ErrorMessage = "Укажите корректный Email.")]
+        public string Email { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Укажите пароль.")]
+        [StringLength(100, MinimumLength = 6, ErrorMessage = "Пароль — от 6 до 100 символов.")]
+        public string Password { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Повторите пароль.")]
+        [Compare(nameof(Password), ErrorMessage = "Пароли не совпадают.")]
+        public string ConfirmPassword { get; set; } = string.Empty;
+    }
+}

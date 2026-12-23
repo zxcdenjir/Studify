@@ -1,0 +1,328 @@
+.perf-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: end;
+    margin-bottom: 16px;
+    padding: 18px 20px;
+}
+
+.perf-filter-field {
+    min-width: 0;
+}
+
+.perf-filter-field .form-label {
+    margin-bottom: 4px;
+    font-size: 12px;
+    color: var(--ink-500);
+}
+
+.perf-filter-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.perf-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 20px;
+    align-items: start;
+}
+
+.perf-main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+}
+
+.perf-side {
+    position: sticky;
+    top: 88px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.perf-panel {
+    overflow: hidden;
+}
+
+.perf-panel-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 20px 22px 14px;
+}
+
+.perf-panel-head .side-label {
+    display: block;
+    margin-bottom: 4px;
+}
+
+.perf-panel-head h2 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+}
+
+.perf-table {
+    border-top: 1px solid var(--line);
+}
+
+.perf-list-count {
+    margin: 0;
+    padding: 0 22px 10px;
+}
+
+.perf-panel > .pager {
+    padding: 0 22px 16px;
+    margin-top: 4px;
+}
+
+.perf-row {
+    display: grid;
+    grid-template-columns: minmax(180px, 1.7fr) repeat(4, minmax(56px, 0.55fr)) minmax(150px, 1.25fr) 110px;
+    gap: 10px 12px;
+    align-items: center;
+    padding: 12px 22px;
+}
+
+.perf-row + .perf-row {
+    border-top: 1px solid var(--line);
+}
+
+.perf-row-head {
+    padding-top: 10px;
+    padding-bottom: 10px;
+    background: var(--surface-raised);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: var(--ink-500);
+}
+
+.perf-student {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.perf-student-text {
+    min-width: 0;
+}
+
+.perf-student-text strong,
+.perf-student-name {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink-900);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.perf-student-name:hover {
+    color: var(--accent-ink);
+}
+
+.perf-student-text small {
+    display: block;
+    margin-top: 1px;
+    font-size: 11.5px;
+    color: var(--ink-500);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.perf-cell {
+    font-size: 13px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-900);
+}
+
+.perf-cell small {
+    font-size: 11.5px;
+    font-weight: 400;
+    color: var(--ink-500);
+}
+
+.perf-cell.is-zero {
+    color: var(--ink-400);
+}
+
+.perf-avg .chip {
+    justify-content: center;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+}
+
+.perf-hint {
+    margin: 12px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ink-500);
+}
+
+.perf-action {
+    justify-self: end;
+}
+
+.perf-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.perf-muted {
+    font-size: 12px;
+    color: var(--ink-400);
+}
+
+.perf-task-list {
+    border-top: 1px solid var(--line);
+}
+
+.perf-task {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 22px;
+}
+
+.perf-task + .perf-task {
+    border-top: 1px solid var(--line);
+}
+
+.perf-task-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.perf-task-title {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--ink-900);
+    overflow-wrap: anywhere;
+}
+
+.perf-task-groups {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--ink-500);
+}
+
+.perf-task-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    font-size: 12.5px;
+    color: var(--ink-500);
+}
+
+.perf-task-meta b {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-900);
+}
+
+@media (max-width: 1100px) {
+    .perf-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .perf-side {
+        position: static;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
+    }
+}
+
+@media (max-width: 900px) {
+    .perf-filters {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .perf-filter-actions {
+        grid-column: 1 / -1;
+    }
+
+    .perf-row-head {
+        display: none;
+    }
+
+    .perf-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 16px;
+        align-items: start;
+        padding: 14px 18px;
+    }
+
+    .perf-student {
+        grid-column: 1 / -1;
+    }
+
+    .perf-cell::before {
+        content: attr(data-label);
+        display: block;
+        margin-bottom: 1px;
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--ink-500);
+    }
+
+    .perf-action {
+        grid-column: 1 / -1;
+        justify-self: start;
+    }
+}
+
+@media (max-width: 760px) {
+    .perf-side {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 560px) {
+    .perf-filters {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .perf-panel-head,
+    .perf-task-head {
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .perf-panel-head,
+    .perf-task {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
+
+    .perf-row {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
+}

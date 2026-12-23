@@ -1,0 +1,489 @@
+@page "/posts/new"
+@page "/posts/{Id:int}/edit"
+@attribute [Authorize]
+@rendermode InteractiveServer
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using Studify.Data
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserScopeService UserScope
+@inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager NavigationManager
+@inject UploadedFileStorage Storage
+@inject AuditLogService Audit
+@inject TerminologyService T
+
+<PageTitle>@(Id is null ? "Новая тема" : "Изменение темы") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Управление</span>
+        <h1 class="page-title">@(Id is null ? "Новая тема" : "Изменение темы")</h1>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="@BackHref">
+            <span class="icon-back"><Icon Name="arrow-right" Class="icon-sm"/></span> @BackLabel
+        </a>
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем тему"/>
+}
+else if (!isStaff)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="lock"/>
+        <h3>@T.S("Темы доступны для управления преподавателям")</h3>
+        <p>@T.S("Студенты читают опубликованные темы.")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="posts">К предметам</a>
+    </div>
+}
+else if (notFound)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Тема не найдена</h3>
+        <p>@T.S("Возможно, её удалили или она принадлежит другому преподавателю.")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="posts">К предметам</a>
+    </div>
+}
+else if (sections.Count == 0)
+{
+    <div class="empty-state surface">
+        <Icon Name="grid"/>
+        <h3>@(scope.IsAdmin ? "Сначала создайте предмет" : "У вас пока нет своих предметов")</h3>
+        <p>Тема привязывается к предмету — без него сохранить тему нельзя.</p>
+        <a class="btn btn-primary btn-sm mt-3" href="sections/new">Создать предмет</a>
+    </div>
+}
+else
+{
+    @if (!string.IsNullOrEmpty(statusMessage))
+    {
+        <div class="alert alert-success mb-3" role="status">@statusMessage</div>
+    }
+
+    @if (!string.IsNullOrEmpty(sectionsError))
+    {
+        <div class="alert alert-danger mb-3" role="alert">@sectionsError</div>
+    }
+
+    @if (Id is not null)
+    {
+        <div class="post-editor-links surface">
+            <div>
+                <strong>Теория темы</strong>
+            </div>
+            <a class="btn btn-ghost btn-sm" href="posts/@Id/steps">
+                <Icon Name="post" Class="icon-sm"/> @stepsLabel
+            </a>
+        </div>
+    }
+
+    <div class="post-form">
+        <EditForm Model="input" FormName="postEditor" OnValidSubmit="SaveAsync" class="surface surface-pad" data-unsaved-guard>
+            <DataAnnotationsValidator/>
+            <ValidationSummary class="text-danger" role="alert"/>
+
+            <div class="field">
+                <label class="form-label" for="PostSection">Предмет</label>
+                <InputSelect id="PostSection" class="form-select" @bind-Value="input.SectionId">
+                    <option value="0">Выберите предмет</option>
+                    @foreach (var section in sections)
+                    {
+                        <option value="@section.Id">@section.Title</option>
+                    }
+                </InputSelect>
+                <ValidationMessage For="() => input.SectionId"/>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="PostTitle">Название темы</label>
+                <InputText id="PostTitle" class="form-control" @bind-Value="input.Title"
+                           maxlength="200" placeholder="Например, «Введение в курс»"/>
+                <ValidationMessage For="() => input.Title"/>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="PostSummary">Краткое описание</label>
+                <InputTextArea id="PostSummary" class="form-control" rows="2" maxlength="500"
+                               @bind-Value="input.Summary"
+                               placeholder="О чём тема — показывается в списке и на карточке"/>
+                <div class="form-text">До 500 символов. Можно оставить пустым.</div>
+                <ValidationMessage For="() => input.Summary"/>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="PostContent">Основной текст</label>
+                <InputTextArea id="PostContent" class="form-control" rows="7" maxlength="8000"
+                               @bind-Value="input.Content"
+                               placeholder="Вступление, что понадобится, на что обратить внимание"/>
+                <div class="form-text">Показывается до теории. Переносы строк сохраняются.</div>
+                <ValidationMessage For="() => input.Content"/>
+            </div>
+
+            <div class="field">
+                <span class="form-label">Статус</span>
+                <div class="post-status-options" role="radiogroup" aria-label="Статус темы">
+                    <label class="post-status-option @(input.Status == PostStatus.Draft ? "is-selected" : null)">
+                        <input type="radio" name="PostStatus" value="@((int)PostStatus.Draft)"
+                               checked="@(input.Status == PostStatus.Draft)"
+                               @onchange="() => input.Status = PostStatus.Draft"/>
+                        <span>
+                            <strong>Черновик</strong>
+                            <small>@T.S("Видна только преподавателям.")</small>
+                        </span>
+                    </label>
+                    <label class="post-status-option @(input.Status == PostStatus.Published ? "is-selected" : null)">
+                        <input type="radio" name="PostStatus" value="@((int)PostStatus.Published)"
+                               checked="@(input.Status == PostStatus.Published)"
+                               @onchange="() => input.Status = PostStatus.Published"/>
+                        <span>
+                            <strong>Опубликована</strong>
+                            <small>@T.S("Тему видят студенты доступных групп.")</small>
+                        </span>
+                    </label>
+                </div>
+                <div class="form-text">
+                    Опубликованная тема появляется в предмете и на главной. Вернуть в черновик можно в любой момент.
+                </div>
+            </div>
+
+            <div class="section-form-actions">
+                <button type="submit" class="btn btn-primary" disabled="@isSaving">
+                    @(isSaving ? "Сохраняем…" : Id is null ? "Создать тему" : "Сохранить")
+                </button>
+                <a class="btn btn-ghost" href="@BackHref">Отмена</a>
+
+                @if (Id is not null)
+                {
+                    @if (pendingDelete)
+                    {
+                        <span class="post-delete-confirm">
+                            <span>Удалить тему?</span>
+                            <button type="button" class="btn btn-danger btn-sm" disabled="@isSaving"
+                                    @onclick="DeletePostAsync">
+                                Удалить
+                            </button>
+                            <button type="button" class="btn btn-ghost btn-sm" @onclick="() => pendingDelete = false">
+                                Отмена
+                            </button>
+                        </span>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-ghost btn-sm post-delete"
+                                @onclick="() => pendingDelete = true">
+                            <Icon Name="trash" Class="icon-sm"/> Удалить тему
+                        </button>
+                    }
+                }
+            </div>
+        </EditForm>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public int? Id { get; set; }
+
+    [SupplyParameterFromQuery(Name = "section")]
+    public int? SuggestedSection { get; set; }
+
+    [SupplyParameterFromQuery(Name = "saved")]
+    public string? Saved { get; set; }
+
+    private PostInput input = new();
+    private Post? post;
+    private List<Section> sections = [];
+    private UserScope scope = Studify.Services.UserScope.Anonymous;
+    private bool isLoading = true;
+    private bool isStaff;
+    private bool notFound;
+    private bool isSaving;
+    private bool pendingDelete;
+    private int stepCount;
+    private string statusMessage = "";
+    private string? sectionsError;
+
+    private string BackHref
+    {
+        get
+        {
+            var sectionId = post?.SectionId ?? (SuggestedSection is > 0 ? SuggestedSection : null);
+            return sectionId is int id ? $"posts?section={id}" : "posts";
+        }
+    }
+
+    private string BackLabel => post is not null || SuggestedSection is > 0 ? "К темам" : "К предметам";
+
+    // Загрузка параметров может прийти повторно до завершения предыдущей:
+    // сериализуем обращения к DbContext, иначе EF получит две операции сразу.
+    private readonly SemaphoreSlim loadGate = new(1, 1);
+
+    private string stepsLabel => stepCount == 0
+        ? "Добавить теорию"
+        : $"Шагов теории: {stepCount}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await loadGate.WaitAsync();
+        try
+        {
+            await LoadAsync();
+        }
+        finally
+        {
+            loadGate.Release();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        notFound = false;
+
+        scope = await UserScope.GetAsync();
+        isStaff = scope.IsStaff;
+
+        if (!isStaff)
+        {
+            isLoading = false;
+            return;
+        }
+
+        if (Id is int id)
+        {
+            post = await DbContext.Posts
+                .FirstOrDefaultAsync(item => item.Id == id);
+
+            if (post is null || !scope.CanManagePost(post))
+            {
+                notFound = true;
+                isLoading = false;
+                return;
+            }
+
+            var allowedQuery = DbContext.Sections.AsNoTracking();
+            if (!scope.IsAdmin)
+            {
+                var ownerId = scope.UserId;
+                allowedQuery = allowedQuery.Where(section => section.OwnerId == ownerId);
+            }
+
+            sections = await allowedQuery
+                .OrderBy(section => section.SortOrder)
+                .ThenBy(section => section.Id)
+                .ToListAsync();
+
+            if (sections.All(section => section.Id != post.SectionId))
+            {
+                notFound = true;
+                isLoading = false;
+                return;
+            }
+
+            input = new PostInput
+            {
+                SectionId = post.SectionId,
+                Title = post.Title,
+                Summary = post.Summary,
+                Content = post.Content,
+                Status = post.Status
+            };
+            stepCount = await DbContext.PostSteps.CountAsync(step => step.PostId == id);
+        }
+        else
+        {
+            post = null;
+            var sectionsQuery = DbContext.Sections.AsNoTracking();
+            if (!scope.IsAdmin)
+            {
+                var ownerId = scope.UserId;
+                sectionsQuery = sectionsQuery.Where(section => section.OwnerId == ownerId);
+            }
+
+            sections = await sectionsQuery
+                .OrderBy(section => section.SortOrder)
+                .ThenBy(section => section.Id)
+                .ToListAsync();
+
+            input = new PostInput
+            {
+                SectionId = SuggestedSection is > 0 && sections.Any(section => section.Id == SuggestedSection)
+                    ? SuggestedSection.Value
+                    : 0
+            };
+        }
+
+        statusMessage = Saved switch
+        {
+            "created" => "Тема создана. Добавьте теорию с изображениями.",
+            "updated" => "Тема сохранена.",
+            _ => ""
+        };
+
+        isLoading = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (isSaving)
+        {
+            return;
+        }
+
+        if (!sections.Any(section => section.Id == input.SectionId))
+        {
+            statusMessage = "";
+            sectionsError = "Выберите предмет из доступных вам.";
+            return;
+        }
+
+        if (post is not null && !scope.CanManagePost(post))
+        {
+            statusMessage = "";
+            sectionsError = "Недостаточно прав для изменения этой темы.";
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+
+            if (post is null)
+            {
+                if (string.IsNullOrWhiteSpace(scope.UserId))
+                {
+                    statusMessage = "";
+                    sectionsError = "Не удалось определить пользователя. Войдите заново.";
+                    return;
+                }
+
+                post = new Post
+                {
+                    SectionId = input.SectionId,
+                    Title = input.Title.Trim(),
+                    Summary = input.Summary?.Trim() ?? "",
+                    Content = input.Content?.Trim() ?? "",
+                    Status = input.Status,
+                    AuthorId = scope.UserId,
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    PublishedAt = input.Status == PostStatus.Published ? now : null
+                };
+
+                DbContext.Posts.Add(post);
+            }
+            else
+            {
+                post.SectionId = input.SectionId;
+                post.Title = input.Title.Trim();
+                post.Summary = input.Summary?.Trim() ?? "";
+                post.Content = input.Content?.Trim() ?? "";
+                post.Status = input.Status;
+                post.UpdatedAt = now;
+
+                if (post.Status == PostStatus.Published && post.PublishedAt is null)
+                {
+                    post.PublishedAt = now;
+                }
+            }
+
+            await DbContext.SaveChangesAsync();
+
+            await Audit.RecordAsync(
+                scope,
+                Id is null ? "post.created" : "post.updated",
+                "post",
+                post.Id.ToString(),
+                $"Тема «{post.Title}»; предмет #{post.SectionId}; статус: {(post.Status == PostStatus.Published ? "опубликована" : "черновик")}.");
+
+            var saved = Id is null ? "created" : "updated";
+            NavigationManager.NavigateTo($"posts/{post.Id}/edit?saved={saved}");
+        }
+        catch
+        {
+            statusMessage = "";
+            sectionsError = "Не удалось сохранить тему. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task DeletePostAsync()
+    {
+        if (isSaving || post is null || !scope.CanManagePost(post))
+        {
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            var sectionId = post.SectionId;
+            var deletedPostId = post.Id;
+            var deletedPostTitle = post.Title;
+            var storedNames = await DbContext.PostImages
+                .AsNoTracking()
+                .Where(image => image.PostStep!.PostId == post.Id)
+                .Select(image => image.StoredName)
+                .ToListAsync();
+
+            DbContext.Posts.Remove(post);
+            await DbContext.SaveChangesAsync();
+
+            await Audit.RecordAsync(
+                scope,
+                "post.deleted",
+                "post",
+                deletedPostId.ToString(),
+                $"Удалена тема «{deletedPostTitle}»; изображений: {storedNames.Count}.");
+
+            foreach (var storedName in storedNames)
+            {
+                Storage.DeletePostImage(storedName);
+            }
+
+            NavigationManager.NavigateTo($"posts?section={sectionId}&saved=deleted");
+        }
+        catch
+        {
+            statusMessage = "";
+            sectionsError = "Не удалось удалить тему. Попробуйте ещё раз.";
+            pendingDelete = false;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private sealed class PostInput
+    {
+        [Range(1, int.MaxValue, ErrorMessage = "Выберите предмет.")]
+        public int SectionId { get; set; }
+
+        [Required(ErrorMessage = "Укажите название темы.")]
+        [StringLength(200, ErrorMessage = "Название — не длиннее 200 символов.")]
+        public string Title { get; set; } = "";
+
+        [StringLength(500, ErrorMessage = "Краткое описание — не длиннее 500 символов.")]
+        public string? Summary { get; set; }
+
+        [StringLength(8000, ErrorMessage = "Основной текст — не длиннее 8000 символов.")]
+        public string? Content { get; set; }
+
+        public PostStatus Status { get; set; } = PostStatus.Draft;
+    }
+}

@@ -1,0 +1,27 @@
+﻿@using Microsoft.AspNetCore.Identity
+@using Studify.Data
+
+@inject SignInManager<ApplicationUser> SignInManager
+
+<nav class="nav-list" aria-label="Настройки профиля">
+    <NavLink class="nav-row" href="cabinet">Личный кабинет</NavLink>
+    <NavLink class="nav-row" href="Account/Manage" Match="NavLinkMatch.All">Профиль</NavLink>
+    <NavLink class="nav-row" href="Account/Manage/Email">Логин и почта</NavLink>
+    <NavLink class="nav-row" href="Account/Manage/ChangePassword">Пароль</NavLink>
+    @if (hasExternalLogins)
+    {
+        <NavLink class="nav-row" href="Account/Manage/ExternalLogins">Внешние способы входа</NavLink>
+    }
+    <NavLink class="nav-row" href="Account/Manage/TwoFactorAuthentication">Двухфакторная аутентификация</NavLink>
+    <NavLink class="nav-row" href="Account/Manage/Passkeys">Ключи доступа</NavLink>
+</nav>
+
+@code {
+    private bool hasExternalLogins;
+
+    protected override async Task OnInitializedAsync()
+    {
+        hasExternalLogins = (await SignInManager.GetExternalAuthenticationSchemesAsync()).Any();
+    }
+
+}

@@ -1,0 +1,119 @@
+.post-form {
+    max-width: 720px;
+}
+
+.icon-back {
+    display: inline-flex;
+    transform: rotate(180deg);
+}
+
+.post-editor-links {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    margin-bottom: 16px;
+    padding: 14px 18px;
+}
+
+.post-editor-links strong {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.post-status-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.post-status-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    cursor: pointer;
+    transition: border-color var(--m-in) var(--ease), background-color var(--m-in) var(--ease),
+        box-shadow var(--m-in) var(--ease);
+}
+
+.post-status-option:hover {
+    border-color: var(--accent);
+}
+
+.post-status-option.is-selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.post-status-option input[type="radio"] {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin: 3px 0 0;
+    accent-color: var(--accent);
+}
+
+.post-status-option strong {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.post-status-option small {
+    display: block;
+    margin-top: 2px;
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: var(--ink-500);
+}
+
+.section-form-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 24px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+}
+
+.post-delete {
+    margin-left: auto;
+    color: var(--ink-500);
+}
+
+.post-delete:hover {
+    color: var(--red-pen);
+}
+
+.post-delete-confirm {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+    font-size: 13px;
+    color: var(--ink-500);
+}
+
+@media (max-width: 620px) {
+    .post-status-options {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .section-form-actions .btn {
+        width: 100%;
+    }
+
+    .post-delete,
+    .post-delete-confirm {
+        margin-left: 0;
+    }
+}

@@ -1,0 +1,112 @@
+@page "/Account/Manage"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using Studify.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Профиль — Studify</PageTitle>
+
+<h3>Профиль</h3>
+<StatusMessage/>
+
+<EditForm Model="Input" FormName="profile" OnValidSubmit="OnValidSubmitAsync" method="post">
+    <DataAnnotationsValidator/>
+    <ValidationSummary class="text-danger" role="alert"/>
+
+    <div class="form-narrow">
+        <div class="field">
+            <label for="Input.FullName" class="form-label">ФИО</label>
+            <InputText @bind-Value="Input.FullName" id="Input.FullName" class="form-control" autocomplete="name" aria-required="true" placeholder="Иванов Иван Иванович"/>
+            <ValidationMessage For="() => Input.FullName"/>
+        </div>
+
+        <div class="field">
+            <label for="username" class="form-label">Имя пользователя</label>
+            <input type="text" value="@username" id="username" class="form-control" placeholder="Укажите имя пользователя" disabled/>
+            <div class="form-text">Это почта, на которую зарегистрирована учётная запись.</div>
+        </div>
+
+        <div class="field">
+            <label for="Input.PhoneNumber" class="form-label">Номер телефона</label>
+            <InputText @bind-Value="Input.PhoneNumber" id="Input.PhoneNumber" class="form-control" placeholder="Введите номер телефона"/>
+            <ValidationMessage For="() => Input.PhoneNumber"/>
+        </div>
+
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+    </div>
+</EditForm>
+
+@code {
+    private ApplicationUser? user;
+    private string? username;
+    private string? phoneNumber;
+
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm] private InputModel Input { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+
+        user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        username = await UserManager.GetUserNameAsync(user);
+        phoneNumber = await UserManager.GetPhoneNumberAsync(user);
+
+        Input.FullName ??= user.FullName;
+        Input.PhoneNumber ??= phoneNumber;
+    }
+
+    private async Task OnValidSubmitAsync()
+    {
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        user.FullName = Input.FullName.Trim();
+        var updateResult = await UserManager.UpdateAsync(user);
+        if (!updateResult.Succeeded)
+        {
+            RedirectManager.RedirectToCurrentPageWithStatus("Ошибка: не удалось сохранить ФИО.", HttpContext);
+            return;
+        }
+
+        if (Input.PhoneNumber != phoneNumber)
+        {
+            var setPhoneResult = await UserManager.SetPhoneNumberAsync(user, Input.PhoneNumber);
+            if (!setPhoneResult.Succeeded)
+            {
+                RedirectManager.RedirectToCurrentPageWithStatus("Ошибка: не удалось сохранить номер телефона.", HttpContext);
+                return;
+            }
+        }
+
+        await SignInManager.RefreshSignInAsync(user);
+        RedirectManager.RedirectToCurrentPageWithStatus("Профиль обновлён.", HttpContext);
+    }
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "Укажите ФИО.")]
+        [StringLength(150, ErrorMessage = "ФИО должно содержать не более {1} символов.")]
+        [Display(Name = "ФИО")]
+        public string FullName { get; set; } = "";
+
+        [Phone(ErrorMessage = "Укажите корректный номер телефона.")]
+        [Display(Name = "Номер телефона")]
+        public string? PhoneNumber { get; set; }
+    }
+
+}

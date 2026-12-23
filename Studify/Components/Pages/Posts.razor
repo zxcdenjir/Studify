@@ -1,0 +1,427 @@
+@page "/posts"
+@attribute [Authorize]
+
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using Studify.Data
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserScopeService UserScope
+@inject TerminologyService T
+
+<PageTitle>Предметы — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Обучение</span>
+        <h1 class="page-title">@(selectedSection is not null ? selectedSection.Title : "Предметы")</h1>
+        @if (selectedSection is not null)
+        {
+            <nav class="posts-breadcrumb" aria-label="Навигация по предметам">
+                <a href="posts">Предметы</a>
+                <span aria-hidden="true">/</span>
+                <span>@selectedSection.Title</span>
+            </nav>
+        }
+        else
+        {
+            <p class="page-lead">Предметы, темы и теория. Выберите предмет, чтобы открыть его темы.</p>
+        }
+    </div>
+    @if (isStaff && selectedSection is not null && scope.CanManageSection(selectedSection))
+    {
+        <div class="page-actions">
+            <a class="btn btn-primary" href="posts/new?section=@selectedSection.Id">
+                <Icon Name="plus" Class="icon-sm"/> Новая тема
+            </a>
+        </div>
+    }
+</section>
+
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="alert alert-success mb-3" role="status">@statusMessage</div>
+}
+
+@if (showSearch)
+{
+    <form class="posts-filter surface" method="get" action="posts">
+        <div class="posts-filter-search">
+            <label class="visually-hidden" for="posts-q">Поиск по темам</label>
+            <span class="posts-filter-search-icon"><Icon Name="search" Class="icon-sm"/></span>
+            <input id="posts-q" name="q" class="form-control" type="search" value="@Search"
+                   placeholder="Поиск темы по названию" autocomplete="off"/>
+        </div>
+
+        <div class="posts-filter-section">
+            <label class="visually-hidden" for="posts-section">Предмет</label>
+            <select id="posts-section" name="section" class="form-select" data-auto-submit>
+                <option value="">Все предметы</option>
+                @foreach (var item in sections)
+                {
+                    <option value="@item.Id" selected="@(Section == item.Id)">@item.Title</option>
+                }
+            </select>
+        </div>
+
+        <button type="submit" class="btn btn-ghost">Найти</button>
+
+        @if (HasFilters)
+        {
+            <a class="btn btn-link" href="posts">Сбросить</a>
+        }
+    </form>
+}
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем предметы"/>
+}
+else if (sectionNotFound)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Предмет не найден</h3>
+        <p>@T.S("Возможно, предмет удалён или недоступен вашей группе.")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="posts">К предметам</a>
+    </div>
+}
+else if (showSubjects)
+{
+    @if (sections.Count == 0)
+    {
+        <div class="empty-state surface">
+            <Icon Name="grid"/>
+            <h3>Предметов пока нет</h3>
+            <p>@(isStaff ? T.S("Создайте предмет, чтобы добавлять в него темы и задания.") : T.S("Преподаватели ещё не добавили предметы для вашей группы."))</p>
+            @if (isStaff)
+            {
+                <a class="btn btn-primary btn-sm mt-3" href="sections/new">Создать предмет</a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="subject-grid">
+            @foreach (var item in sections)
+            {
+                var postsCount = postCounts.GetValueOrDefault(item.Id);
+                var videosCount = videoCounts.GetValueOrDefault(item.Id);
+                <article class="subject-card surface">
+                    <a class="subject-card-main" href="posts?section=@item.Id">
+                        <span class="subject-card-icon">
+                            <Icon Name="@SectionIcons.Resolve(item.Icon)" Class="icon-lg"/>
+                        </span>
+                        <span class="subject-card-text">
+                            <strong>@item.Title</strong>
+                            @if (!string.IsNullOrWhiteSpace(item.Description))
+                            {
+                                <span class="subject-card-desc">@item.Description</span>
+                            }
+                            <span class="subject-card-counts">
+                                @Plural(postsCount, "тема", "темы", "тем") ·
+                                @Plural(videosCount, "видео", "видео", "видео")
+                            </span>
+                        </span>
+                        <Icon Name="arrow-right" Class="icon-sm subject-card-arrow"/>
+                    </a>
+                    @if (isStaff)
+                    {
+                        <div class="subject-card-foot">
+                            <span class="chip chip-plain">
+                                @item.Owner.FullName
+                            </span>
+                            <span class="chip @(item.VisibleToAllGroups ? "tone-mint" : "tone-amber")">
+                                <span class="dot"></span>
+                                @T.S(item.VisibleToAllGroups ? "Все группы" : $"{item.GroupVisibility.Count} {Plural(item.GroupVisibility.Count, "группа", "группы", "групп")}")
+                            </span>
+                            @if (scope.CanManageSection(item))
+                            {
+                                <span class="subject-card-actions">
+                                    <a class="btn btn-soft btn-sm" href="posts/new?section=@item.Id">
+                                        <Icon Name="plus" Class="icon-sm"/> Новая тема
+                                    </a>
+                                    <a class="btn btn-ghost btn-sm" href="sections/@item.Id/edit">
+                                        <Icon Name="pen" Class="icon-sm"/> Изменить
+                                    </a>
+                                </span>
+                            }
+                        </div>
+                    }
+                </article>
+            }
+        </div>
+    }
+}
+else
+{
+    @if (!HasFilters)
+    {
+        <div class="posts-subhead">
+            <a class="btn btn-ghost btn-sm" href="posts">
+                <span class="icon-back"><Icon Name="arrow-right" Class="icon-sm"/></span> Все предметы
+            </a>
+            <span class="posts-subhead-count">@Plural(totalPosts, "тема", "темы", "тем")</span>
+        </div>
+    }
+
+    @if (posts.Count == 0)
+    {
+        <div class="empty-state surface">
+            <Icon Name="post"/>
+            <h3>@(HasFilters ? "Ничего не найдено" : "Тем пока нет")</h3>
+            @if (HasFilters)
+            {
+                <p>Попробуйте изменить запрос или выбрать другой предмет.</p>
+                <a class="btn btn-ghost btn-sm mt-3" href="posts">Сбросить поиск</a>
+            }
+            else if (isStaff && selectedSection is not null)
+            {
+                <p>Добавьте первую тему с теорией и заданиями.</p>
+                <a class="btn btn-primary btn-sm mt-3" href="posts/new?section=@selectedSection.Id">Создать первую тему</a>
+            }
+            else if (isStaff)
+            {
+                <p>Добавьте первую тему в один из предметов.</p>
+                <a class="btn btn-primary btn-sm mt-3" href="posts/new">Создать тему</a>
+            }
+            else
+            {
+                <p>В этом предмете ещё нет опубликованных тем.</p>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="posts-list">
+            @foreach (var post in posts)
+            {
+                <PostCard Post="post"
+                          StepsCount="stepsCounts.GetValueOrDefault(post.Id)"
+                          IsStaff="CanManagePost(post)"
+                          ShowSection="@(Section is null && selectedSection is null)"/>
+            }
+        </div>
+
+        @if (totalPages > 1)
+        {
+            <nav class="pager" aria-label="Страницы тем">
+                @if (page > 1)
+                {
+                    <a class="btn btn-ghost btn-sm" href="@PageUrl(page - 1)">
+                        <Icon Name="arrow-right" Class="icon-sm pager-back"/> Назад
+                    </a>
+                }
+                else
+                {
+                    <span class="btn btn-ghost btn-sm" aria-disabled="true">
+                        <Icon Name="arrow-right" Class="icon-sm pager-back"/> Назад
+                    </span>
+                }
+
+                <span class="pager-info">Страница @(page) из @totalPages</span>
+
+                @if (page < totalPages)
+                {
+                    <a class="btn btn-ghost btn-sm" href="@PageUrl(page + 1)">
+                        Вперёд <Icon Name="arrow-right" Class="icon-sm"/>
+                    </a>
+                }
+                else
+                {
+                    <span class="btn btn-ghost btn-sm" aria-disabled="true">
+                        Вперёд <Icon Name="arrow-right" Class="icon-sm"/>
+                    </span>
+                }
+            </nav>
+        }
+    }
+}
+
+@code {
+    private const int PageSize = 6;
+
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Search { get; set; }
+
+    [SupplyParameterFromQuery(Name = "section")]
+    public int? Section { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int PageNumber { get; set; } = 1;
+
+    [SupplyParameterFromQuery(Name = "saved")]
+    public string? Saved { get; set; }
+
+    private List<Section> sections = [];
+    private Dictionary<int, int> postCounts = [];
+    private Dictionary<int, int> videoCounts = [];
+    private Section? selectedSection;
+    private List<Post> posts = [];
+    private Dictionary<int, int> stepsCounts = [];
+    private UserScope scope = Studify.Services.UserScope.Anonymous;
+    private bool isStaff;
+    private bool isLoading = true;
+    private bool sectionNotFound;
+    private int page = 1;
+    private int totalPages = 1;
+    private int totalPosts;
+    private int selectedSectionId;
+
+    private bool HasSearch => !string.IsNullOrWhiteSpace(Search);
+
+    private bool HasFilters => HasSearch || Section is > 0;
+
+    private bool showSubjects => !HasSearch && Section is null;
+
+    private bool showSearch => sections.Count > 0 || Section is > 0 || HasSearch;
+
+    private string? statusMessage => Saved switch
+    {
+        "deleted" => "Тема удалена.",
+        "created" => "Тема создана.",
+        "updated" => "Тема изменена.",
+        _ => null
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        scope = await UserScope.GetAsync();
+        isStaff = scope.IsStaff;
+
+        if (!isStaff)
+        {
+            isLoading = false;
+        }
+
+        var sectionsQuery = DbContext.Sections
+            .AsNoTracking()
+            .Include(section => section.Owner)
+            .Include(section => section.GroupVisibility)
+            .VisibleSections(scope);
+
+        sections = await sectionsQuery
+            .OrderBy(section => section.SortOrder)
+            .ThenBy(section => section.Id)
+            .ToListAsync();
+
+        var sectionIds = sections.Select(section => section.Id).ToList();
+        postCounts = sectionIds.Count == 0
+            ? []
+            : await DbContext.Posts
+                .AsNoTracking()
+                .VisiblePosts(scope)
+                .Where(post => sectionIds.Contains(post.SectionId))
+                .GroupBy(post => post.SectionId)
+                .Select(group => new { group.Key, Count = group.Count() })
+                .ToDictionaryAsync(item => item.Key, item => item.Count);
+        videoCounts = sectionIds.Count == 0
+            ? []
+            : await DbContext.Videos
+                .AsNoTracking()
+                .VisibleVideos(scope)
+                .Where(video => sectionIds.Contains(video.SectionId))
+                .GroupBy(video => video.SectionId)
+                .Select(group => new { group.Key, Count = group.Count() })
+                .ToDictionaryAsync(item => item.Key, item => item.Count);
+
+        selectedSection = null;
+        sectionNotFound = false;
+        if (Section is int requestedId)
+        {
+            selectedSection = sections.FirstOrDefault(section => section.Id == requestedId);
+            if (selectedSection is null)
+            {
+                sectionNotFound = true;
+                posts = [];
+                totalPosts = 0;
+                isLoading = false;
+                return;
+            }
+
+            selectedSectionId = selectedSection.Id;
+        }
+        else
+        {
+            selectedSectionId = 0;
+        }
+
+        if (showSubjects)
+        {
+            isLoading = false;
+            return;
+        }
+
+        var query = DbContext.Posts
+            .AsNoTracking()
+            .Include(post => post.Section)
+            .Include(post => post.Author)
+            .VisiblePosts(scope);
+
+        if (selectedSection is not null)
+        {
+            query = query.Where(post => post.SectionId == selectedSection.Id);
+        }
+
+        if (HasSearch)
+        {
+            var pattern = $"%{Search!.Trim()}%";
+            query = query.Where(post => EF.Functions.ILike(post.Title, pattern) || EF.Functions.ILike(post.Summary, pattern));
+        }
+
+        totalPosts = await query.CountAsync();
+        totalPages = Math.Max(1, (int)Math.Ceiling(totalPosts / (double)PageSize));
+        page = Math.Clamp(PageNumber, 1, totalPages);
+
+        posts = await query
+            .OrderByDescending(post => post.Status)
+            .ThenByDescending(post => post.PublishedAt ?? post.UpdatedAt)
+            .ThenByDescending(post => post.Id)
+            .Skip((page - 1) * PageSize)
+            .Take(PageSize)
+            .ToListAsync();
+
+        var ids = posts.Select(post => post.Id).ToArray();
+        stepsCounts = ids.Length == 0
+            ? []
+            : await DbContext.PostSteps
+                .AsNoTracking()
+                .Where(step => ids.Contains(step.PostId))
+                .GroupBy(step => step.PostId)
+                .Select(group => new { group.Key, Count = group.Count() })
+                .ToDictionaryAsync(item => item.Key, item => item.Count);
+
+        isLoading = false;
+    }
+
+    private bool CanManagePost(Post post) => scope.IsAdmin || (scope.IsTeacher && post.AuthorId == scope.UserId);
+
+    private string PageUrl(int target)
+    {
+        var parameters = new List<string> { $"page={target}" };
+
+        if (!string.IsNullOrWhiteSpace(Search))
+        {
+            parameters.Add($"q={Uri.EscapeDataString(Search.Trim())}");
+        }
+
+        if (selectedSectionId > 0)
+        {
+            parameters.Add($"section={selectedSectionId}");
+        }
+
+        return $"posts?{string.Join("&", parameters)}";
+    }
+
+    private static string Plural(int count, string one, string few, string many)
+    {
+        var mod100 = count % 100;
+        if (mod100 is >= 11 and <= 14)
+        {
+            return $"{count} {many}";
+        }
+
+        return $"{count} {(count % 10) switch { 1 => one, 2 or 3 or 4 => few, _ => many }}";
+    }
+}

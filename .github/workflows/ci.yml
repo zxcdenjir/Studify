@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+    branches: [beta, main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore
+        run: dotnet restore Studify.slnx
+      - name: Build
+        run: dotnet build Studify.slnx --no-restore
+      - name: Test
+        run: dotnet test Studify.Tests/Studify.Tests.csproj --no-build --logger "console;verbosity=normal"
+
+  native-install-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check installer syntax and help
+        run: |
+          bash -n scripts/install.sh scripts/backup.sh scripts/restore.sh
+          bash scripts/install.sh --help >/dev/null
+          bash scripts/backup.sh --help >/dev/null
+          bash scripts/restore.sh --help >/dev/null
+      - name: Publish self-contained linux-x64
+        run: |
+          dotnet publish Studify/Studify.csproj -c Release -r linux-x64 --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false \
+            -p:DebugType=None -p:DebugSymbols=false -o dist/stage
+          cd dist
+          tar -czf studify-linux-x64.tar.gz -C stage .
+          sha256sum studify-linux-x64.tar.gz > studify-linux-x64.tar.gz.sha256
+      - name: Install with local PostgreSQL and systemd
+        run: |
+          sudo env "PATH=$PATH" bash scripts/install.sh \
+            --tarball dist/studify-linux-x64.tar.gz --port 18081
+          systemctl is-active studify
+          curl -fsS http://127.0.0.1:18081/health | grep -q '"status":"healthy"'
+          status=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:18081/)
+          test "$status" = "302"
+          curl -sS -D - -o /dev/null http://127.0.0.1:18081/ | grep -i 'x-content-type-options: nosniff'
+          sudo test -f /etc/studify/studify.env
+          sudo test -d /var/lib/studify
+          sudo test -x /usr/local/bin/studify-recover-admin
+      - name: Primary admin recovery command
+        run: |
+          sudo studify-recover-admin --email admin@ci.local --password 'CiAdmin!12345'
+          sudo studify-recover-admin --email admin2@ci.local | tee dist/recover.log
+          grep -q "admin2@ci.local" dist/recover.log
+          grep -q "Новый пароль" dist/recover.log
+      - name: Backup and restore (database + data directory)
+        run: |
+          sudo mkdir -p /var/lib/studify/ci-marker
+          echo "marker-$(date +%s%N)" | sudo tee /var/lib/studify/ci-marker/value.txt >/dev/null
+          sudo env "PATH=$PATH" bash scripts/backup.sh --output /tmp/studify-backups --keep 2
+          backup_dir=$(sudo bash -c 'ls -1d /tmp/studify-backups/studify-backup-*' | sort | tail -n1)
+          sudo test -s "$backup_dir/database.dump"
+          sudo test -s "$backup_dir/data.tar.gz"
+          sudo bash -c "cd '$backup_dir' && sha256sum -c SHA256SUMS"
+          sudo rm -rf /var/lib/studify/ci-marker
+          sudo env "PATH=$PATH" bash scripts/restore.sh --from "$backup_dir" --yes
+          sudo test -s /var/lib/studify/ci-marker/value.txt
+          systemctl is-active studify
+          curl -fsS http://127.0.0.1:18081/health | grep -q '"status":"healthy"'
+      - name: Re-run installer (update preserves configuration)
+        run: |
+          sudo env "PATH=$PATH" bash scripts/install.sh --tarball dist/studify-linux-x64.tar.gz
+          systemctl is-active studify
+          curl -fsS http://127.0.0.1:18081/health | grep -q '"status":"healthy"'
+      - name: Rollback when new version fails to start
+        run: |
+          mkdir -p dist/broken/wwwroot
+          printf '#!/bin/sh\nexit 1\n' > dist/broken/Studify
+          chmod +x dist/broken/Studify
+          tar -czf dist/broken.tar.gz -C dist/broken .
+          sha256sum dist/broken.tar.gz > dist/broken.tar.gz.sha256
+          set +e
+          sudo env "PATH=$PATH" bash scripts/install.sh --tarball dist/broken.tar.gz
+          rc=$?
+          set -e
+          test "$rc" -ne 0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18081/health >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          systemctl is-active studify
+          curl -fsS http://127.0.0.1:18081/health | grep -q '"status":"healthy"'
+      - name: Service logs on failure
+        if: failure()
+        run: |
+          sudo systemctl status studify --no-pager || true
+          sudo journalctl -u studify -n 120 --no-pager || true
+
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: studify
+          POSTGRES_USER: studify
+          POSTGRES_PASSWORD: studify_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U studify -d studify"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      ConnectionStrings__DefaultConnection: Host=localhost;Port=5432;Database=studify;Username=studify;Password=studify_ci_password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore and build
+        run: |
+          dotnet restore Studify.slnx
+          dotnet build Studify.slnx --no-restore
+      - name: EF migrations check
+        run: |
+          dotnet tool install --global dotnet-ef --version 10.0.16
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          dotnet ef migrations has-pending-model-changes --project Studify --startup-project Studify --no-build
+          dotnet ef database update --project Studify --startup-project Studify --no-build

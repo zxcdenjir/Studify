@@ -1,0 +1,130 @@
+.app-shell {
+    display: flex;
+    min-height: 100vh;
+    position: relative;
+}
+
+.nav-toggle {
+    position: absolute;
+    width: 0;
+    height: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.app-sidebar {
+    position: sticky;
+    top: 0;
+    flex: 0 0 264px;
+    width: 264px;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border-right: 1px solid var(--line);
+    z-index: 40;
+}
+
+.app-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.mobile-menu-btn {
+    display: none;
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    z-index: 35;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--ink-700);
+    box-shadow: var(--shadow-sm);
+    cursor: pointer;
+    transition: background-color var(--m-in) var(--ease), border-color var(--m-in) var(--ease);
+}
+
+.mobile-menu-btn:hover {
+    background: var(--surface-raised);
+    border-color: var(--line-strong);
+    color: var(--ink-900);
+}
+
+.app-content {
+    width: 100%;
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 32px 32px 80px;
+    overflow-x: clip;
+}
+
+.nav-backdrop {
+    display: none;
+}
+
+@media (max-width: 1023.98px) {
+    .app-sidebar {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        transform: translateX(-104%);
+        transition: transform var(--m-slide, 240ms) var(--ease);
+        box-shadow: var(--shadow-lg);
+        z-index: 45;
+    }
+
+    .app-shell:has(.nav-toggle:checked) .app-sidebar {
+        transform: none;
+    }
+
+    .nav-backdrop {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(16, 24, 40, .40);
+        z-index: 42;
+        cursor: pointer;
+    }
+
+    .app-shell:has(.nav-toggle:checked) .nav-backdrop {
+        display: block;
+    }
+
+    .mobile-menu-btn {
+        display: inline-flex;
+    }
+
+    .app-content {
+        padding: 68px 20px 64px;
+    }
+}
+
+#blazor-error-ui {
+    color-scheme: light only;
+    background: var(--red-pen-soft);
+    color: var(--red-pen);
+    bottom: 0;
+    box-shadow: 0 -1px 2px rgba(16, 24, 40, .12);
+    box-sizing: border-box;
+    display: none;
+    left: 0;
+    padding: 10px 20px;
+    position: fixed;
+    width: 100%;
+    z-index: 1000;
+}
+
+#blazor-error-ui .dismiss {
+    cursor: pointer;
+    position: absolute;
+    right: 12px;
+    top: 8px;
+}

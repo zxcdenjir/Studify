@@ -1,0 +1,177 @@
+﻿@page "/Account/Login"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Identity
+@using Studify.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject ILogger<Login> Logger
+@inject NavigationManager NavigationManager
+@inject IdentityRedirectManager RedirectManager
+@inject SystemSettingsService SettingsService
+@inject TerminologyService T
+
+<PageTitle>Вход — Studify</PageTitle>
+
+<section class="account-page">
+    <header class="account-head">
+        <h1>Вход</h1>
+        <p>@T.S("Войдите по Email (логину) и паролю. Подтверждение почты не требуется.")</p>
+    </header>
+
+    <div class="account-card surface">
+        @if (Setup == "admin")
+        {
+            <div class="alert alert-success mb-3" role="status">Администратор создан. Войдите, чтобы продолжить настройку.</div>
+        }
+        else if (Setup == "done")
+        {
+            <div class="alert alert-success mb-3" role="status">Настройка завершена. Войдите под созданным администратором.</div>
+        }
+        <StatusMessage Message="@errorMessage"/>
+
+        <EditForm EditContext="editContext" method="post" OnSubmit="LoginUser" FormName="login">
+            <DataAnnotationsValidator/>
+            <ValidationSummary class="text-danger" role="alert"/>
+
+            <div class="field">
+                <label for="Input.Email" class="form-label">Email или логин</label>
+                <InputText @bind-Value="Input.Email" id="Input.Email" class="form-control" autocomplete="username webauthn" aria-required="true" placeholder="name@example.com"/>
+                <ValidationMessage For="() => Input.Email"/>
+            </div>
+
+            <div class="field">
+                <label for="Input.Password" class="form-label">Пароль</label>
+                <InputText type="password" @bind-Value="Input.Password" id="Input.Password" class="form-control" autocomplete="current-password" aria-required="true" placeholder="Пароль"/>
+                <ValidationMessage For="() => Input.Password"/>
+            </div>
+
+            <div class="form-check mb-4">
+                <InputCheckbox @bind-Value="Input.RememberMe" id="Input.RememberMe" class="form-check-input"/>
+                <label for="Input.RememberMe" class="form-check-label">Запомнить меня</label>
+            </div>
+
+            <button type="submit" class="btn btn-primary w-100">Войти</button>
+
+            <div class="account-divider">или</div>
+
+            <PasskeySubmit Operation="PasskeyOperation.Request" Name="Input.Passkey" EmailName="Input.Email" class="btn btn-ghost w-100">
+                Войти с помощью ключа доступа
+            </PasskeySubmit>
+        </EditForm>
+
+        <div class="account-links">
+            @if (registrationMode != RegistrationMode.Closed)
+            {
+                <a href="@(NavigationManager.GetUriWithQueryParameters("Account/Register", new Dictionary<string, object?> { ["ReturnUrl"] = ReturnUrl }))">
+                    @(registrationMode == RegistrationMode.InviteOnly ? "Создать учётную запись по коду приглашения" : "Создать новую учётную запись")
+                </a>
+            }
+            else
+            {
+                <span class="text-muted">Самостоятельная регистрация закрыта — обратитесь к администратору.</span>
+            }
+            <span class="text-muted">Забыли пароль? Обратитесь к администратору.</span>
+        </div>
+    </div>
+</section>
+
+@code {
+    private string? errorMessage;
+    private EditContext editContext = default!;
+    private RegistrationMode registrationMode = RegistrationMode.Open;
+
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm] private InputModel Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+
+    [SupplyParameterFromQuery(Name = "setup")] private string? Setup { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+
+        editContext = new EditContext(Input);
+
+        if (HttpMethods.IsGet(HttpContext.Request.Method))
+        {
+            // Clear the existing external cookie to ensure a clean login process
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            try
+            {
+                registrationMode = (await SettingsService.GetAsync()).RegistrationMode;
+            }
+            catch (Exception)
+            {
+                registrationMode = RegistrationMode.Open;
+            }
+        }
+    }
+
+    public async Task LoginUser()
+    {
+        if (!string.IsNullOrEmpty(Input.Passkey?.Error))
+        {
+            errorMessage = $"Ошибка: {Input.Passkey.Error}";
+            return;
+        }
+
+        SignInResult result;
+        if (!string.IsNullOrEmpty(Input.Passkey?.CredentialJson))
+        {
+            // When performing passkey sign-in, don't perform form validation.
+            result = await SignInManager.PasskeySignInAsync(Input.Passkey.CredentialJson);
+        }
+        else
+        {
+            // If doing a password sign-in, validate the form.
+            if (!editContext.Validate())
+            {
+                return;
+            }
+
+            // This doesn't count login failures towards account lockout
+            // To enable password failures to trigger account lockout, set lockoutOnFailure: true
+            result = await SignInManager.PasswordSignInAsync(Input.Email.Trim(), Input.Password, Input.RememberMe, lockoutOnFailure: true);
+        }
+
+        if (result.Succeeded)
+        {
+            Logger.LogInformation("User logged in.");
+            RedirectManager.RedirectTo(ReturnUrl);
+        }
+        else if (result.RequiresTwoFactor)
+        {
+            RedirectManager.RedirectTo(
+                "Account/LoginWith2fa",
+                new() { ["returnUrl"] = ReturnUrl, ["rememberMe"] = Input.RememberMe });
+        }
+        else if (result.IsLockedOut)
+        {
+            Logger.LogWarning("User account locked out.");
+            RedirectManager.RedirectTo("Account/Lockout");
+        }
+        else
+        {
+            errorMessage = "Ошибка: неверный логин или пароль.";
+        }
+    }
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "Укажите Email или логин.")] public string Email { get; set; } = "";
+
+        [Required(ErrorMessage = "Поле обязательно для заполнения.")]
+        [DataType(DataType.Password)]
+        public string Password { get; set; } = "";
+
+        [Display(Name = "Запомнить меня")] public bool RememberMe { get; set; }
+
+        public PasskeyInputModel? Passkey { get; set; }
+    }
+
+}

@@ -1,0 +1,28 @@
+﻿@inherits LayoutComponentBase
+
+<div class="app-shell">
+    <a class="skip-link" href="#main-content">Перейти к содержимому</a>
+    <input type="checkbox" id="nav-toggle" class="nav-toggle" aria-hidden="true" tabindex="-1"/>
+
+    <aside class="app-sidebar" id="app-sidebar">
+        <NavMenu/>
+    </aside>
+
+    <label class="nav-backdrop" for="nav-toggle" aria-label="Закрыть меню"></label>
+
+    <div class="app-body">
+        <label class="mobile-menu-btn" for="nav-toggle" aria-label="Открыть меню" title="Меню">
+            <Icon Name="menu"/>
+        </label>
+
+        <main class="app-content" id="main-content" tabindex="-1">
+            @Body
+        </main>
+    </div>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Произошла непредвиденная ошибка.
+    <a href="." class="reload">Перезагрузить</a>
+    <span class="dismiss">×</span>
+</div>

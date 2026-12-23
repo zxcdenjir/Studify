@@ -1,0 +1,36 @@
+<nav class="pager" aria-label="@Label">
+    @if (CurrentPage > 1)
+    {
+        <a class="btn btn-ghost btn-sm" href="@PageUrl(CurrentPage - 1)" rel="prev">
+            <Icon Name="arrow-right" Class="icon-sm pager-back"/> Назад
+        </a>
+    }
+    else
+    {
+        <span class="btn btn-ghost btn-sm" aria-disabled="true">
+            <Icon Name="arrow-right" Class="icon-sm pager-back"/> Назад
+        </span>
+    }
+
+    <span class="pager-info">Страница @CurrentPage из @TotalPages</span>
+
+    @if (CurrentPage < TotalPages)
+    {
+        <a class="btn btn-ghost btn-sm" href="@PageUrl(CurrentPage + 1)" rel="next">
+            Вперёд <Icon Name="arrow-right" Class="icon-sm"/>
+        </a>
+    }
+    else
+    {
+        <span class="btn btn-ghost btn-sm" aria-disabled="true">
+            Вперёд <Icon Name="arrow-right" Class="icon-sm"/>
+        </span>
+    }
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public int CurrentPage { get; set; }
+    [Parameter, EditorRequired] public int TotalPages { get; set; }
+    [Parameter, EditorRequired] public Func<int, string> PageUrl { get; set; } = default!;
+    [Parameter] public string Label { get; set; } = "Страницы";
+}

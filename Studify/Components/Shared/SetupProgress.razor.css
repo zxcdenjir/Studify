@@ -1,0 +1,80 @@
+.setup-progress {
+    margin-bottom: 16px;
+    padding: 14px 18px;
+}
+
+.setup-progress ol {
+    display: flex;
+    align-items: stretch;
+    flex-wrap: wrap;
+    gap: 8px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.setup-progress li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 140px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    color: var(--ink-500);
+    font-size: 12.5px;
+    line-height: 1.3;
+}
+
+.setup-progress li.is-current {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-weight: 600;
+}
+
+.setup-progress li.is-done {
+    color: var(--ink-700);
+    border-color: var(--line-strong);
+}
+
+.setup-progress-number {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--surface-sunken);
+    color: var(--ink-700);
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.setup-progress li.is-current .setup-progress-number {
+    background: var(--accent);
+    color: var(--bg);
+}
+
+.setup-progress li.is-done .setup-progress-number {
+    background: var(--green);
+    color: var(--bg);
+}
+
+.setup-progress-label {
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+    .setup-progress ol {
+        flex-direction: column;
+    }
+
+    .setup-progress li {
+        flex-basis: auto;
+    }
+}

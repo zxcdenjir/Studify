@@ -1,0 +1,125 @@
+@inject BulkOnboardingService Onboarding
+@inject TerminologyService T
+
+<div class="bulk-editor">
+    <div class="field">
+        <label for="@inputId" class="form-label">@(SchoolMode ? "Список классов" : "Список групп")</label>
+        <textarea id="@inputId"
+                  class="form-control bulk-textarea"
+                  rows="6"
+                  spellcheck="false"
+                  autocomplete="off"
+                  @bind="RawText"
+                  @bind:event="oninput"
+                  placeholder="@Placeholder"></textarea>
+        <div class="form-text">
+            @T.S("Одно название в строке. Можно вставить столбец из Excel; дубликаты и уже существующие названия будут пропущены.")
+        </div>
+    </div>
+
+    @if (parsedNames.Count > 0)
+    {
+        <div class="bulk-preview-head">
+            <span class="chip chip-plain">Распознано названий: @parsedNames.Count</span>
+            @if (duplicatesInInput > 0)
+            {
+                <span class="chip tone-amber">Повторов: @duplicatesInInput</span>
+            }
+        </div>
+        <div class="bulk-preview-chips">
+            @foreach (var name in parsedNames.Distinct(StringComparer.OrdinalIgnoreCase).Take(60))
+            {
+                <span class="chip chip-plain">@name</span>
+            }
+            @if (parsedNames.Count > 60)
+            {
+                <span class="chip chip-plain">… ещё @(parsedNames.Count - 60)</span>
+            }
+        </div>
+    }
+
+    <div class="bulk-actions">
+        <button type="button" class="btn btn-primary" disabled="@isSaving" @onclick="CreateAsync">
+            @(isSaving ? "Создаём…" : CreateLabel)
+        </button>
+        @if (result is not null)
+        {
+            <span class="chip tone-mint">Создано: @result.Created.Count</span>
+            @if (result.Skipped > 0)
+            {
+                <span class="chip tone-slate">Пропущено: @result.Skipped</span>
+            }
+            @if (result.Errors > 0)
+            {
+                <span class="chip tone-rose">Ошибок: @result.Errors</span>
+            }
+        }
+    </div>
+
+    @if (result is not null)
+    {
+        @if (result.Created.Count > 0)
+        {
+            <div class="alert alert-success mt-3" role="status">
+                Создано: @result.Created.Count. @string.Join(", ", result.Created.Take(30))@(result.Created.Count > 30 ? "…" : "")
+            </div>
+        }
+        @if (result.Messages.Count > 0)
+        {
+            <ul class="bulk-messages" role="status">
+                @foreach (var message in result.Messages.Take(50))
+                {
+                    <li>@T.S(message)</li>
+                }
+            </ul>
+        }
+    }
+</div>
+
+@code {
+    private readonly string inputId = $"BulkGroups-{Guid.NewGuid():N}"[..22];
+    private string rawText = string.Empty;
+    private List<string> parsedNames = [];
+    private BulkGroupCreationResult? result;
+    private bool isSaving;
+
+    [Parameter] public bool SchoolMode { get; set; }
+    [Parameter] public EventCallback OnCreated { get; set; }
+
+    private string RawText
+    {
+        get => rawText;
+        set
+        {
+            rawText = value ?? string.Empty;
+            parsedNames = Onboarding.ParseGroups(rawText);
+            result = null;
+        }
+    }
+
+    private int duplicatesInInput => parsedNames.Count - parsedNames.Distinct(StringComparer.OrdinalIgnoreCase).Count();
+    private string Placeholder => SchoolMode ? "Например:\n10А\n10Б\n11А" : "Например:\nИВ1-27-1\nИВ1-27-2\nИС1-26";
+    private string CreateLabel => SchoolMode ? "Создать классы" : "Создать группы";
+
+    private async Task CreateAsync()
+    {
+        if (isSaving)
+        {
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            result = await Onboarding.CreateGroupsAsync(rawText);
+            if (result.Created.Count > 0)
+            {
+                await OnCreated.InvokeAsync();
+            }
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+}

@@ -1,0 +1,289 @@
+@page "/tasks/manage"
+@attribute [Authorize(Roles = ApplicationRoles.Teacher + "," + ApplicationRoles.Administrator)]
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject ILogger<TaskManage> Logger
+@inject TerminologyService T
+
+<PageTitle>Управление заданиями — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Управление</span>
+        <h1 class="page-title">Управление заданиями</h1>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-primary" href="tasks/new">
+            <Icon Name="plus" Class="icon-sm"/> Создать задание
+        </a>
+        <a class="btn btn-ghost" href="tasks">
+            <Icon Name="tasks" Class="icon-sm"/> К заданиям
+        </a>
+    </div>
+</section>
+
+@if (!string.IsNullOrEmpty(Saved))
+{
+    <div class="alert alert-success mb-3" role="status">
+        @SavedLabel
+    </div>
+}
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем задания"/>
+}
+else if (loadFailed)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Не удалось загрузить задания</h3>
+        <p>Сервер не ответил. Проверьте подключение и попробуйте ещё раз.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="tasks/manage">Повторить</a>
+    </div>
+}
+else if (rows.Count == 0)
+{
+    <div class="empty-state surface">
+        <Icon Name="tasks"/>
+        <h3>Заданий пока нет</h3>
+        <p>
+            @T.S("Создайте первое задание, привяжите его к теме при необходимости и отметьте группы, которым оно назначается.")
+        </p>
+        <a class="btn btn-primary btn-sm mt-3" href="tasks/new">Создать задание</a>
+    </div>
+}
+else
+{
+    <form class="manage-search surface surface-pad" method="get" action="tasks/manage">
+        <div class="manage-search-field">
+            <label for="ManageSearch" class="form-label">Поиск</label>
+            <input type="search" id="ManageSearch" name="q" class="form-control form-control-sm"
+                   value="@Query" placeholder="@T.S("Название, описание, преподаватель или тема")"/>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">Найти</button>
+        @if (ActiveSearch is not null)
+        {
+            <a class="btn btn-ghost btn-sm" href="tasks/manage">Сбросить</a>
+        }
+    </form>
+
+    @if (FilteredRows.Count == 0)
+    {
+        <div class="empty-state surface">
+            <Icon Name="search"/>
+            <h3>Ничего не найдено</h3>
+            <p>По запросу «@ActiveSearch» заданий нет. Измените строку поиска или сбросьте фильтр.</p>
+            <a class="btn btn-ghost btn-sm mt-3" href="tasks/manage">Показать все</a>
+        </div>
+    }
+    else
+    {
+        <div class="manage-summary">
+            <span class="chip chip-plain">Всего заданий: @rows.Count</span>
+            @if (ActiveSearch is not null)
+            {
+                <span class="chip tone-brand">Найдено: @FilteredRows.Count</span>
+            }
+            <span class="chip tone-mint">@T.S($"Открыто групп: {OpenGroupsCount}")</span>
+            <span class="chip tone-slate">@T.S($"Закрыто групп: {ClosedGroupsCount}")</span>
+        </div>
+
+        <p class="list-count">Показано @ShownFrom–@ShownTo из @FilteredRows.Count</p>
+
+        <div class="manage-list">
+            @foreach (var row in PagedRows)
+        {
+            <article class="manage-card surface surface-pad">
+                <div class="manage-main">
+                    <div class="manage-head">
+                        <h2>@row.Title</h2>
+                        <span class="chip @(row.Kind == CourseTaskKind.PracticalWork ? "tone-brand" : "chip-plain")">
+                            @(row.Kind == CourseTaskKind.PracticalWork ? "Практическая работа" : "Задание")
+                        </span>
+                        @if (row.PostId is int postId)
+                        {
+                            <a class="chip chip-plain manage-post" href="posts/@postId"
+                               title="Открыть тему «@row.PostTitle»">
+                                <Icon Name="post" Class="icon-sm"/>
+                                <span>@(row.PostTitle ?? "Тема")</span>
+                            </a>
+                        }
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(row.Description))
+                    {
+                        <p class="manage-desc">@row.Description</p>
+                    }
+
+                    <div class="manage-meta">
+                        <span class="task-meta">
+                            <Icon Name="award" Class="icon-sm"/> до @row.MaxScore баллов
+                        </span>
+                        <span class="task-meta">
+                            <Icon Name="paperclip" Class="icon-sm"/> файлов: @row.AttachmentsCount
+                        </span>
+                        <span class="task-meta">
+                            <Icon Name="check" Class="icon-sm"/> сдач: @row.SubmissionsCount
+                        </span>
+                        <span class="task-meta">
+                            <Icon Name="user" Class="icon-sm"/> @row.TeacherName
+                        </span>
+                    </div>
+
+                    <div class="manage-groups">
+                        @foreach (var group in row.Groups)
+                        {
+                            <span class="manage-group">
+                                <span class="chip @(group.IsOpen ? "tone-mint" : "tone-slate")">
+                                    <span class="dot"></span>@(group.IsOpen ? "открыто" : "закрыто")
+                                </span>
+                                <span class="manage-group-text">
+                                    <strong>@group.Name</strong>
+                                    <small>@DeadlineLabel(group.Deadline)</small>
+                                </span>
+                            </span>
+                        }
+                    </div>
+                </div>
+
+                <div class="manage-actions">
+                    <a class="btn btn-ghost btn-sm" href="tasks/@row.Id/edit">
+                        <Icon Name="pen" Class="icon-sm"/> Изменить
+                    </a>
+                </div>
+            </article>
+        }
+        </div>
+        <Pager CurrentPage="CurrentPage" TotalPages="TotalPages" PageUrl="PageUrl" Label="Страницы заданий"/>
+    }
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+    private const int PageSize = 10;
+
+    [Parameter, SupplyParameterFromQuery(Name = "saved")]
+    public string? Saved { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    private List<TaskManageRow> rows = [];
+    private bool isLoading = true;
+    private bool loadFailed;
+
+    private string? ActiveSearch => string.IsNullOrWhiteSpace(Query) ? null : Query.Trim();
+
+    private List<TaskManageRow> FilteredRows => rows
+        .Where(row => ActiveSearch is not string search
+            || row.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+            || row.Description.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+            || row.TeacherName.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+            || (row.PostTitle?.Contains(search, StringComparison.CurrentCultureIgnoreCase) ?? false)
+            || row.Groups.Any(group => group.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)))
+        .ToList();
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(FilteredRows.Count / (double)PageSize));
+    private int CurrentPage => Math.Clamp(PageQuery ?? 1, 1, TotalPages);
+    private List<TaskManageRow> PagedRows => FilteredRows.Skip((CurrentPage - 1) * PageSize).Take(PageSize).ToList();
+    private int ShownFrom => FilteredRows.Count == 0 ? 0 : (CurrentPage - 1) * PageSize + 1;
+    private int ShownTo => Math.Min(FilteredRows.Count, CurrentPage * PageSize);
+
+    private string PageUrl(int targetPage) =>
+        ActiveSearch is string search
+            ? $"tasks/manage?q={Uri.EscapeDataString(search)}&page={targetPage}"
+            : $"tasks/manage?page={targetPage}";
+
+    private string SavedLabel => Saved switch
+    {
+        "created" => T.S("Задание создано. Оно появилось у выбранных групп."),
+        "updated" => "Изменение сохранено.",
+        "deleted" => "Задание удалено.",
+        _ => "Сохранено."
+    };
+
+    private int OpenGroupsCount => rows.Sum(row => row.Groups.Count(group => group.IsOpen));
+    private int ClosedGroupsCount => rows.Sum(row => row.Groups.Count(group => !group.IsOpen));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var user = await UserManager.GetUserAsync(authState.User);
+
+            if (user is null)
+            {
+                return;
+            }
+
+            var isAdmin = await UserManager.IsInRoleAsync(user, ApplicationRoles.Administrator);
+
+            var query = DbContext.CourseTasks
+                .AsNoTracking()
+                .Where(task => isAdmin || task.TeacherId == user.Id);
+
+            rows = await query
+                .OrderByDescending(task => task.Id)
+                .Select(task => new TaskManageRow(
+                    task.Id,
+                    task.Title,
+                    task.Description,
+                    task.MaxScore,
+                    task.Kind,
+                    task.PostId,
+                    task.Post != null ? task.Post.Title : null,
+                    task.Teacher != null ? task.Teacher.FullName : T.S("Преподаватель не указан"),
+                    task.Attachments.Count,
+                    task.Submissions.Count,
+                    task.TaskGroups
+                        .OrderBy(link => link.Group!.Name)
+                        .Select(link => new GroupRow(
+                            link.Group != null ? link.Group.Name : T.S("Без группы"),
+                            link.IsOpen,
+                            link.Deadline))
+                        .ToList()))
+                .ToListAsync();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить задания для управления");
+            loadFailed = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private static string DeadlineLabel(DateTimeOffset? deadline) =>
+        deadline is { } value
+            ? $"до {value.ToLocalTime().ToString("d MMMM yyyy, HH:mm", Ru)}"
+            : "без дедлайна";
+
+    private sealed record TaskManageRow(
+        int Id,
+        string Title,
+        string Description,
+        int MaxScore,
+        CourseTaskKind Kind,
+        int? PostId,
+        string? PostTitle,
+        string TeacherName,
+        int AttachmentsCount,
+        int SubmissionsCount,
+        List<GroupRow> Groups);
+
+    private sealed record GroupRow(string Name, bool IsOpen, DateTimeOffset? Deadline);
+}

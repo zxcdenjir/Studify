@@ -1,0 +1,902 @@
+@page "/tasks"
+@attribute [Authorize]
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using Studify.Data
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserScopeService UserScope
+@inject ILogger<Tasks> Logger
+@inject TerminologyService T
+
+<PageTitle>@(scope.IsStaff ? "Мои задания" : "Задания") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>@(scope.IsStaff ? "Преподавание" : groupName ?? T.S("Группа не назначена"))</span>
+        <h1 class="page-title">@(scope.IsStaff ? "Мои задания" : "Задания")</h1>
+    </div>
+    @if (scope.IsStaff)
+    {
+        <div class="page-actions">
+            <a class="btn btn-ghost" href="tasks/manage">
+                <Icon Name="tasks" Class="icon-sm"/> Управление
+            </a>
+            <a class="btn btn-primary" href="tasks/new">
+                <Icon Name="plus" Class="icon-sm"/> Создать работу
+            </a>
+        </div>
+    }
+</section>
+
+@if (!string.IsNullOrEmpty(Created))
+{
+    <div class="alert alert-success mb-3" role="status">
+        @T.S("Задание создано. Оно появилось у выбранных групп.")
+    </div>
+}
+
+@if (Submitted == "revision")
+{
+    <div class="alert alert-success mb-3" role="status">
+        @T.S("Работа отправлена повторно после доработки. Преподаватель увидит новую попытку.")
+    </div>
+}
+else if (!string.IsNullOrEmpty(Submitted))
+{
+    <div class="alert alert-success mb-3" role="status">
+        @T.S("Работа отправлена преподавателю на проверку. Статус виден в карточке задания.")
+    </div>
+}
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем задания"/>
+}
+else if (loadFailed)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Не удалось загрузить задания</h3>
+        <p>Сервер не ответил. Проверьте подключение и попробуйте ещё раз.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="tasks">Повторить</a>
+    </div>
+}
+else if (scope.IsStaff)
+{
+    @if (staffTasks.Count == 0)
+    {
+        <div class="empty-state surface">
+            <Icon Name="tasks"/>
+            <h3>У вас пока нет заданий</h3>
+            <p>@T.S("Создайте задание или практическую работу и назначьте её нужным группам.")</p>
+            <a class="btn btn-primary btn-sm mt-3" href="tasks/new">
+                Создать работу <Icon Name="arrow-right" Class="icon-sm"/>
+            </a>
+        </div>
+    }
+    else
+    {
+        <div class="staff-summary">
+            <span class="chip chip-plain">Всего работ: @staffTasks.Count</span>
+            <span class="chip tone-amber">На проверке: @staffTasks.Sum(task => task.PendingCount)</span>
+            <span class="chip tone-brand">Практических работ: @staffTasks.Count(task => task.Kind == CourseTaskKind.PracticalWork)</span>
+            <a class="chip chip-plain staff-review-link" href="review">
+                <Icon Name="check" Class="icon-sm"/> Перейти к проверке
+            </a>
+        </div>
+
+        <div class="staff-task-list">
+            @foreach (var item in staffTasks)
+            {
+                <article class="staff-task surface surface-pad">
+                    <div class="staff-task-head">
+                        <span class="chip @(item.Kind == CourseTaskKind.PracticalWork ? "tone-brand" : "chip-plain")">
+                            @KindLabel(item.Kind)
+                        </span>
+                        <h2>@item.Title</h2>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(item.Description))
+                    {
+                        <p class="staff-task-desc">@item.Description</p>
+                    }
+
+                    <div class="staff-task-meta">
+                        <span class="task-meta">
+                            <Icon Name="award" Class="icon-sm"/> до @item.MaxScore баллов
+                        </span>
+                        <span class="task-meta">
+                            <Icon Name="paperclip" Class="icon-sm"/> файлов: @item.FilesCount
+                        </span>
+                        <span class="task-meta">
+                            <Icon Name="check" Class="icon-sm"/> на проверке: @item.PendingCount
+                        </span>
+                        @if (item.PostId is int postId)
+                        {
+                            <a class="task-meta task-post-link" href="posts/@postId" title="Открыть тему «@item.PostTitle»">
+                                <Icon Name="post" Class="icon-sm"/> @(item.PostTitle ?? "Тема")
+                            </a>
+                        }
+                    </div>
+
+                    @if (item.Groups.Count > 0)
+                    {
+                        <div class="task-files">
+                            @foreach (var group in item.Groups)
+                            {
+                                <span class="chip @(group.IsOpen ? "tone-mint" : "tone-slate")">
+                                    <span class="dot"></span>@group.Name
+                                </span>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="staff-task-empty">@T.S("Группы не назначены — студенты не видят эту работу.")</p>
+                    }
+
+                    <div class="task-foot">
+                        @if (item.PendingCount > 0)
+                        {
+                            <a class="btn btn-primary btn-sm" href="review?task=@item.Id">
+                                Проверить работы <Icon Name="arrow-right" Class="icon-sm"/>
+                            </a>
+                        }
+                        <a class="btn btn-ghost btn-sm staff-task-edit" href="tasks/@item.Id/edit">
+                            <Icon Name="pen" Class="icon-sm"/> Изменить
+                        </a>
+                    </div>
+                </article>
+            }
+        </div>
+    }
+}
+else if (groupId is null)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>@T.S("Группа не назначена")</h3>
+        <p>
+            @T.S("Задания назначаются группе, поэтому список пуст. Обратитесь к администратору, чтобы вам указали группу.")
+        </p>
+    </div>
+}
+else if (tasks.Count == 0)
+{
+    <div class="empty-state surface">
+        <Icon Name="tasks"/>
+        <h3>Заданий пока нет</h3>
+        <p>@T.S("Преподаватель ещё не назначил задания группе") @groupName.</p>
+    </div>
+}
+else
+{
+    <form class="tasks-filter surface" method="get" action="tasks">
+        <div class="tasks-filter-search">
+            <label class="visually-hidden" for="tasks-q">Поиск по заданиям</label>
+            <span class="tasks-filter-search-icon"><Icon Name="search" Class="icon-sm"/></span>
+            <input id="tasks-q" name="q" class="form-control" type="search" value="@Search"
+                   placeholder="Поиск по названию или теме" autocomplete="off"/>
+        </div>
+
+        <div class="tasks-filter-section">
+            <label class="visually-hidden" for="tasks-section">Предмет</label>
+            <select id="tasks-section" name="section" class="form-select" data-auto-submit>
+                <option value="">Все предметы</option>
+                @foreach (var option in SubjectOptions)
+                {
+                    <option value="@option.Id" selected="@(ActiveSection == option.Id)">@option.Title</option>
+                }
+            </select>
+        </div>
+
+        @if (ActiveFilter != AllFilter)
+        {
+            <input type="hidden" name="filter" value="@ActiveFilter"/>
+        }
+
+        <button type="submit" class="btn btn-ghost">Найти</button>
+
+        @if (HasFilters)
+        {
+            <a class="btn btn-link" href="@ResetFiltersUrl">Сбросить</a>
+        }
+    </form>
+
+    <div class="filter-bar">
+        <div class="filter-tabs" role="tablist" aria-label="Фильтр заданий">
+            @foreach (var filter in Filters)
+            {
+                <a role="tab" aria-selected="@(ActiveFilter == filter.Key)"
+                   class="filter-tab @(ActiveFilter == filter.Key ? "is-active" : null)"
+                   href="@FilterUrl(filter.Key)">
+                    @filter.Label
+                    @if (filter.Key == "open" && AvailableCount > 0)
+                    {
+                        <span class="task-tab-circle" title="Можно сдать или отправить повторно">@AvailableCount</span>
+                    }
+                    else
+                    {
+                        <span>@filter.Count</span>
+                    }
+                </a>
+            }
+        </div>
+    </div>
+
+    <div class="tasks-layout">
+        <div class="tasks-main">
+            @if (FilteredTasks.Count == 0)
+            {
+                <div class="empty-state surface">
+                    <Icon Name="check"/>
+                    <h3>@(HasFilters ? "Ничего не найдено" : "Здесь пусто")</h3>
+                    <p>
+                        @(HasFilters
+                            ? "По выбранному предмету и запросу заданий нет. Измените условия поиска."
+                            : "Сейчас нет заданий с этим статусом.")
+                    </p>
+                    <a class="btn btn-ghost btn-sm mt-3" href="@ResetAllUrl">Показать все</a>
+                </div>
+            }
+            else
+            {
+                <p class="list-count">Показано @ShownFrom–@ShownTo из @FilteredTasks.Count</p>
+                @foreach (var task in PagedTasks)
+                {
+                    var submission = SubmissionOf(task.Id);
+                    <article class="task">
+                        <div class="task-margin">
+                            <span class="task-date">@ShortDate(task)</span>
+                            <span class="task-status @ToneOf(task)">
+                                <span class="dot"></span>@StatusLabel(task)
+                            </span>
+                            @if (task.Id == nearest?.Id)
+                            {
+                                <span class="task-next">ближайший</span>
+                            }
+                        </div>
+
+                        <div class="task-body">
+                            <div class="task-title-row">
+                                <div class="task-title-wrap">
+                                    <h2>@task.Title</h2>
+                                    <span class="chip chip-plain task-kind-chip">@KindLabel(task.Kind)</span>
+                                </div>
+                                <span class="task-group">@groupName</span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(task.Description))
+                            {
+                                <p>@task.Description</p>
+                            }
+
+                            @if (task.Files.Count > 0)
+                            {
+                                <div class="task-files">
+                                    @foreach (var file in task.Files)
+                                    {
+                                        <a class="file-chip" href="tasks/@task.Id/files/@file.Id"
+                                           title="Скачать «@file.Name»">
+                                            <Icon Name="paperclip" Class="icon-sm"/>
+                                            <span class="file-name">@file.Name</span>
+                                            <span class="file-size">@SizeLabel(file.SizeBytes)</span>
+                                        </a>
+                                    }
+                                </div>
+                            }
+
+                            <div class="task-submission">
+                                <span class="chip @SubmissionTone(submission)">
+                                    <span class="dot"></span>@SubmissionLabel(submission)
+                                </span>
+                                @if (submission?.IsAfterRevision == true)
+                                {
+                                    <span class="chip tone-brand">
+                                        <span class="dot"></span>После доработки
+                                    </span>
+                                }
+
+                                @if (submission is not null)
+                                {
+                                    <a class="file-chip" href="tasks/@task.Id/submissions/@submission.Id/file"
+                                       title="Скачать «@submission.FileName»">
+                                        <Icon Name="paperclip" Class="icon-sm"/>
+                                        <span class="file-name">@submission.FileName</span>
+                                        <span class="file-size">@SizeLabel(submission.SizeBytes)</span>
+                                    </a>
+                                    <span class="submission-date">@SubmittedLabel(submission.SubmittedAt)</span>
+                                    @if (submission.Score is { } score)
+                                    {
+                                        <span class="chip tone-brand">Оценка @score из @submission.MaxScore</span>
+                                    }
+                                }
+                                else
+                                {
+                                    <span class="submission-hint">Работа ещё не отправлена</span>
+                                }
+
+                                @if (CanSubmit(task, submission))
+                                {
+                                    <a class="btn btn-sm @(submission is null ? "btn-ghost" : "btn-primary")"
+                                       href="tasks/@task.Id/submit">
+                                        @SubmitLabel(submission)
+                                    </a>
+                                }
+                            </div>
+
+                            @if (!string.IsNullOrWhiteSpace(submission?.Feedback))
+                            {
+                                <div class="submission-feedback">
+                                    <span class="submission-feedback-label">@T.S("Комментарий преподавателя")</span>
+                                    <p>@submission.Feedback</p>
+                                </div>
+                            }
+
+                            <div class="task-foot">
+                                <span class="task-meta">
+                                    <Icon Name="award" Class="icon-sm"/> до @task.MaxScore баллов
+                                </span>
+                                <span class="task-meta">
+                                    <Icon Name="calendar" Class="icon-sm"/> @DeadlineLabel(task)
+                                </span>
+                                <span class="task-meta">
+                                    <Icon Name="user" Class="icon-sm"/> @task.Teacher
+                                </span>
+                                @if (task.PostId is int postId)
+                                {
+                                    <a class="task-meta task-post-link" href="posts/@postId"
+                                       title="Открыть тему «@task.PostTitle»">
+                                        <Icon Name="post" Class="icon-sm"/> @(task.PostTitle ?? "Тема")
+                                    </a>
+                                }
+                            </div>
+                        </div>
+                    </article>
+                }
+                <Pager CurrentPage="CurrentPage" TotalPages="TotalPages" PageUrl="PageUrl" Label="Страницы заданий"/>
+            }
+        </div>
+
+        <aside class="tasks-side">
+            @if (nearest is { Deadline: { } nearestDeadline })
+            {
+                <section class="side-card surface surface-pad">
+                    <span class="side-label">Ближайший дедлайн</span>
+                    <div class="deadline-head">
+                        <span class="deadline-date">
+                            <strong>@nearestDeadline.ToLocalTime().Day</strong>
+                            <span>@MonthGenitive(nearestDeadline)</span>
+                        </span>
+                        <div>
+                            <strong>@nearest.Title</strong>
+                            <small>@nearestDeadline.ToLocalTime().ToString("HH:mm", Ru) · @RemainingLabel(nearestDeadline)</small>
+                        </div>
+                    </div>
+                </section>
+            }
+
+            <section class="side-card surface surface-pad">
+                <span class="side-label">Что означают статусы</span>
+                <ul class="legend-list">
+                    <li class="legend-item">
+                        <span class="dot tone-mint"></span>
+                        <span class="legend-text">
+                            <strong>Доступно</strong>
+                            <small>задание открыто, можно сдавать работу</small>
+                        </span>
+                    </li>
+                    <li class="legend-item">
+                        <span class="dot tone-rose"></span>
+                        <span class="legend-text">
+                            <strong>Просрочено</strong>
+                            <small>дедлайн прошёл, задание ещё открыто</small>
+                        </span>
+                    </li>
+                    <li class="legend-item">
+                        <span class="dot tone-slate"></span>
+                        <span class="legend-text">
+                            <strong>Закрыто</strong>
+                            <small>@T.S("преподаватель ещё не открыл задание группе")</small>
+                        </span>
+                    </li>
+                </ul>
+            </section>
+
+            <section class="side-card surface surface-pad">
+                <span class="side-label">Статусы сдачи</span>
+                <ul class="legend-list">
+                    <li class="legend-item">
+                        <span class="dot tone-slate"></span>
+                        <span class="legend-text">
+                            <strong>Не сдано</strong>
+                            <small>работа ещё не отправлена</small>
+                        </span>
+                    </li>
+                    <li class="legend-item">
+                        <span class="dot tone-amber"></span>
+                        <span class="legend-text">
+                            <strong>На проверке</strong>
+                            <small>@T.S("файл отправлен, ждёт преподавателя")</small>
+                        </span>
+                    </li>
+                    <li class="legend-item">
+                        <span class="dot tone-mint"></span>
+                        <span class="legend-text">
+                            <strong>Проверено</strong>
+                            <small>оценка и комментарий уже в карточке</small>
+                        </span>
+                    </li>
+                    <li class="legend-item">
+                        <span class="dot tone-rose"></span>
+                        <span class="legend-text">
+                            <strong>На доработке</strong>
+                            <small>исправьте работу и отправьте повторно</small>
+                        </span>
+                    </li>
+                </ul>
+            </section>
+        </aside>
+    </div>
+}
+
+@code {
+    private const string AllFilter = "all";
+    private const int PageSize = 10;
+
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter, SupplyParameterFromQuery(Name = "filter")]
+    public string? Filter { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "created")]
+    public string? Created { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "submitted")]
+    public string? Submitted { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "q")]
+    public string? Search { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "section")]
+    public int? SectionFilter { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    private UserScope scope = Studify.Services.UserScope.Anonymous;
+    private List<TaskRow> tasks = [];
+    private List<StaffTaskRow> staffTasks = [];
+    private readonly Dictionary<int, SubmissionRow> latestSubmissions = [];
+    private TaskRow? nearest;
+    private string? groupName;
+    private int? groupId;
+    private bool isLoading = true;
+    private bool loadFailed;
+
+    private string ActiveFilter => Filter switch
+    {
+        "open" => "open",
+        "overdue" => "overdue",
+        "closed" => "closed",
+        _ => AllFilter
+    };
+
+    private string? ActiveSearch =>
+        string.IsNullOrWhiteSpace(Search) ? null : Search.Trim();
+
+    private int? ActiveSection => SectionFilter is > 0 ? SectionFilter : null;
+
+    private bool HasFilters => ActiveSearch is not null || ActiveSection is not null;
+
+    private List<TaskRow> SearchScopedTasks => tasks
+        .Where(task => (ActiveSection is not int sectionId || task.SectionId == sectionId)
+            && (ActiveSearch is not string search
+                || task.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+                || task.Description.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+                || (task.PostTitle?.Contains(search, StringComparison.CurrentCultureIgnoreCase) ?? false)))
+        .ToList();
+
+    private List<SubjectOption> SubjectOptions => tasks
+        .Where(task => task.SectionId is > 0 && !string.IsNullOrWhiteSpace(task.SectionTitle))
+        .GroupBy(task => (Id: task.SectionId!.Value, Title: task.SectionTitle!))
+        .Select(group => new SubjectOption(group.Key.Id, group.Key.Title))
+        .OrderBy(option => option.Title, StringComparer.CurrentCulture)
+        .ThenBy(option => option.Id)
+        .ToList();
+
+    private List<TaskRow> FilteredTasks => ActiveFilter switch
+    {
+        "open" => SearchScopedTasks.Where(task => StateOf(task) == TaskState.Open).ToList(),
+        "overdue" => SearchScopedTasks.Where(task => StateOf(task) == TaskState.Overdue).ToList(),
+        "closed" => SearchScopedTasks.Where(task => StateOf(task) == TaskState.Closed).ToList(),
+        _ => SearchScopedTasks
+    };
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(FilteredTasks.Count / (double)PageSize));
+    private int CurrentPage => Math.Clamp(PageQuery ?? 1, 1, TotalPages);
+    private List<TaskRow> PagedTasks => FilteredTasks.Skip((CurrentPage - 1) * PageSize).Take(PageSize).ToList();
+    private int ShownFrom => FilteredTasks.Count == 0 ? 0 : (CurrentPage - 1) * PageSize + 1;
+    private int ShownTo => Math.Min(FilteredTasks.Count, CurrentPage * PageSize);
+
+    private int OpenCount => SearchScopedTasks.Count(task => StateOf(task) == TaskState.Open);
+    private int OverdueCount => SearchScopedTasks.Count(task => StateOf(task) == TaskState.Overdue);
+    private int ClosedCount => SearchScopedTasks.Count(task => StateOf(task) == TaskState.Closed);
+    private int AvailableCount => SearchScopedTasks.Count(task => CanSubmit(task, SubmissionOf(task.Id)));
+
+    private List<FilterRow> Filters =>
+    [
+        new(AllFilter, "Все", SearchScopedTasks.Count),
+        new("open", "Доступно", OpenCount),
+        new("overdue", "Просрочено", OverdueCount),
+        new("closed", "Закрыто", ClosedCount)
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            scope = await UserScope.GetAsync();
+
+            if (scope.UserId is null)
+            {
+                return;
+            }
+
+            if (scope.IsStaff)
+            {
+                staffTasks = await DbContext.CourseTasks
+                    .AsNoTracking()
+                    .ManagedTasks(scope)
+                    .OrderByDescending(task => task.Id)
+                    .Select(task => new StaffTaskRow(
+                        task.Id,
+                        task.Title,
+                        task.Description,
+                        task.Kind,
+                        task.MaxScore,
+                        task.PostId,
+                        task.Post != null ? task.Post.Title : null,
+                        task.Attachments.Count,
+                        task.Submissions.Count(submission => submission.Status == SubmissionStatus.Submitted),
+                        task.TaskGroups
+                            .OrderBy(link => link.Group!.Name)
+                            .Select(link => new StaffGroupRow(
+                                link.Group != null ? link.Group.Name : T.S("Без группы"),
+                                link.IsOpen))
+                            .ToList()))
+                    .ToListAsync();
+                return;
+            }
+
+            if (scope.GroupId is not int studentGroupId)
+            {
+                return;
+            }
+
+            groupId = studentGroupId;
+            groupName = scope.GroupName;
+
+            tasks = await DbContext.TaskGroups
+                .AsNoTracking()
+                .StudentTaskGroups(scope)
+                .OrderByDescending(link => link.IsOpen)
+                .ThenBy(link => link.Deadline == null)
+                .ThenBy(link => link.Deadline)
+                .ThenBy(link => link.CourseTask!.Title)
+                .Select(link => new TaskRow(
+                    link.CourseTask!.Id,
+                    link.CourseTask.Title,
+                    link.CourseTask.Description,
+                    link.CourseTask.Kind,
+                    link.CourseTask.MaxScore,
+                    link.CourseTask.Teacher != null
+                        ? link.CourseTask.Teacher.FullName
+                        : T.S("Преподаватель не указан"),
+                    link.IsOpen,
+                    link.Deadline,
+                    link.CourseTask.Attachments
+                        .OrderBy(attachment => attachment.FileName)
+                        .Select(attachment => new FileRow(
+                            attachment.Id,
+                            attachment.FileName,
+                            attachment.SizeBytes))
+                        .ToList(),
+                    link.CourseTask.PostId,
+                    link.CourseTask.Post != null ? link.CourseTask.Post.Title : null,
+                    link.CourseTask.Post != null ? link.CourseTask.Post.SectionId : null,
+                    link.CourseTask.Post != null && link.CourseTask.Post.Section != null
+                        ? link.CourseTask.Post.Section.Title
+                        : null))
+                .ToListAsync();
+
+            if (tasks.Count > 0)
+            {
+                var taskIds = tasks.Select(task => task.Id).ToList();
+                var studentId = scope.UserId;
+
+                var submissions = await DbContext.TaskSubmissions
+                    .AsNoTracking()
+                    .Where(submission => submission.StudentId == studentId
+                        && taskIds.Contains(submission.TaskId))
+                    .OrderByDescending(submission => submission.SubmittedAt)
+                    .ThenByDescending(submission => submission.Id)
+                    .Select(submission => new SubmissionRow(
+                        submission.TaskId,
+                        submission.Id,
+                        submission.FileName,
+                        submission.SizeBytes,
+                        submission.SubmittedAt,
+                        submission.Status,
+                        submission.IsAfterRevision,
+                        submission.Score,
+                        submission.Feedback,
+                        submission.CourseTask!.MaxScore))
+                    .ToListAsync();
+
+                foreach (var submission in submissions)
+                {
+                    latestSubmissions.TryAdd(submission.TaskId, submission);
+                }
+            }
+
+            nearest = tasks
+                .Where(task => StateOf(task) == TaskState.Open && task.Deadline is not null)
+                .OrderBy(task => task.Deadline)
+                .FirstOrDefault();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить задания для текущего пользователя");
+            loadFailed = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private string FilterUrl(string filter)
+    {
+        var parts = new List<string>();
+
+        if (filter != AllFilter)
+        {
+            parts.Add($"filter={Uri.EscapeDataString(filter)}");
+        }
+
+        if (ActiveSearch is string search)
+        {
+            parts.Add($"q={Uri.EscapeDataString(search)}");
+        }
+
+        if (ActiveSection is int sectionId)
+        {
+            parts.Add($"section={sectionId}");
+        }
+
+        return parts.Count == 0 ? "tasks" : $"tasks?{string.Join("&", parts)}";
+    }
+
+    private string ResetFiltersUrl =>
+        ActiveFilter == AllFilter ? "tasks" : $"tasks?filter={Uri.EscapeDataString(ActiveFilter)}";
+
+    private string PageUrl(int targetPage)
+    {
+        var parts = new List<string>();
+
+        if (ActiveFilter != AllFilter)
+        {
+            parts.Add($"filter={Uri.EscapeDataString(ActiveFilter)}");
+        }
+
+        if (ActiveSearch is string search)
+        {
+            parts.Add($"q={Uri.EscapeDataString(search)}");
+        }
+
+        if (ActiveSection is int sectionId)
+        {
+            parts.Add($"section={sectionId}");
+        }
+
+        parts.Add($"page={targetPage}");
+        return "tasks?" + string.Join("&", parts);
+    }
+
+    private string ResetAllUrl => "tasks";
+
+    private static TaskState StateOf(TaskRow task)
+    {
+        if (!task.IsOpen)
+        {
+            return TaskState.Closed;
+        }
+
+        return task.Deadline is { } deadline && deadline <= DateTimeOffset.UtcNow
+            ? TaskState.Overdue
+            : TaskState.Open;
+    }
+
+    private static bool CanSubmit(TaskRow task, SubmissionRow? submission) =>
+        task.IsOpen
+        && (task.Deadline is null || task.Deadline > DateTimeOffset.UtcNow)
+        && (submission is null || submission.Status == SubmissionStatus.NeedsRevision);
+
+    private static string StatusLabel(TaskRow task) => StateOf(task) switch
+    {
+        TaskState.Open => "Доступно",
+        TaskState.Overdue => "Просрочено",
+        _ => "Закрыто"
+    };
+
+    private static string ToneOf(TaskRow task) => StateOf(task) switch
+    {
+        TaskState.Open => "tone-mint",
+        TaskState.Overdue => "tone-rose",
+        _ => "tone-slate"
+    };
+
+    private SubmissionRow? SubmissionOf(int taskId) => latestSubmissions.GetValueOrDefault(taskId);
+
+    private static string SubmissionLabel(SubmissionRow? submission) => submission?.Status switch
+    {
+        SubmissionStatus.Submitted => "На проверке",
+        SubmissionStatus.Reviewed => "Проверено",
+        SubmissionStatus.NeedsRevision => "На доработке",
+        _ => "Не сдано"
+    };
+
+    private static string SubmissionTone(SubmissionRow? submission) => submission?.Status switch
+    {
+        SubmissionStatus.Submitted => "tone-amber",
+        SubmissionStatus.Reviewed => "tone-mint",
+        SubmissionStatus.NeedsRevision => "tone-rose",
+        _ => "tone-slate"
+    };
+
+    private static string SubmitLabel(SubmissionRow? submission) => submission?.Status switch
+    {
+        SubmissionStatus.NeedsRevision => "Отправить повторно",
+        null => "Отправить работу",
+        _ => "Сдать работу"
+    };
+
+    private static string KindLabel(CourseTaskKind kind) =>
+        kind == CourseTaskKind.PracticalWork ? "Практическая работа" : "Задание";
+
+    private static string SubmittedLabel(DateTimeOffset submittedAt) =>
+        $"отправлено {submittedAt.ToLocalTime().ToString("d MMMM, HH:mm", Ru)}";
+
+    private static string ShortDate(TaskRow task) =>
+        task.Deadline is { } deadline
+            ? deadline.ToLocalTime().ToString("d MMM", Ru)
+            : "—";
+
+    private static string MonthGenitive(DateTimeOffset value)
+    {
+        var text = value.ToLocalTime().ToString("d MMMM", Ru);
+        return text[(text.IndexOf(' ') + 1)..];
+    }
+
+    private static string DeadlineLabel(TaskRow task)
+    {
+        if (task.Deadline is not { } deadline)
+        {
+            return "без дедлайна";
+        }
+
+        var local = deadline.ToLocalTime().ToString("d MMMM, HH:mm", Ru);
+
+        return StateOf(task) switch
+        {
+            TaskState.Open => $"до {local}",
+            TaskState.Overdue => $"просрочено с {deadline.ToLocalTime().ToString("d MMMM", Ru)}",
+            _ => $"дедлайн {local}"
+        };
+    }
+
+    private static string RemainingLabel(DateTimeOffset deadline)
+    {
+        var now = DateTimeOffset.Now;
+
+        if (deadline <= now)
+        {
+            return "дедлайн прошёл";
+        }
+
+        var days = (deadline.ToLocalTime().Date - now.Date).Days;
+
+        return days switch
+        {
+            0 => "дедлайн сегодня",
+            _ => $"осталось {days} {PluralDays(days)}"
+        };
+    }
+
+    private static string SizeLabel(long bytes)
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} Б";
+        }
+
+        return bytes < 1024 * 1024
+            ? $"{(bytes / 1024.0).ToString("0.#", Ru)} КБ"
+            : $"{(bytes / (1024.0 * 1024.0)).ToString("0.#", Ru)} МБ";
+    }
+
+    private static string PluralDays(int days)
+    {
+        var lastTwo = days % 100;
+
+        if (lastTwo is >= 11 and <= 14)
+        {
+            return "дней";
+        }
+
+        return (days % 10) switch
+        {
+            1 => "день",
+            2 or 3 or 4 => "дня",
+            _ => "дней"
+        };
+    }
+
+    private sealed record TaskRow(
+        int Id,
+        string Title,
+        string Description,
+        CourseTaskKind Kind,
+        int MaxScore,
+        string Teacher,
+        bool IsOpen,
+        DateTimeOffset? Deadline,
+        List<FileRow> Files,
+        int? PostId,
+        string? PostTitle,
+        int? SectionId,
+        string? SectionTitle);
+
+    private sealed record StaffTaskRow(
+        int Id,
+        string Title,
+        string Description,
+        CourseTaskKind Kind,
+        int MaxScore,
+        int? PostId,
+        string? PostTitle,
+        int FilesCount,
+        int PendingCount,
+        List<StaffGroupRow> Groups);
+
+    private sealed record StaffGroupRow(string Name, bool IsOpen);
+
+    private sealed record FileRow(int Id, string Name, long SizeBytes);
+
+    private sealed record SubmissionRow(
+        int TaskId,
+        int Id,
+        string FileName,
+        long SizeBytes,
+        DateTimeOffset SubmittedAt,
+        SubmissionStatus Status,
+        bool IsAfterRevision,
+        int? Score,
+        string? Feedback,
+        int MaxScore);
+
+    private sealed record FilterRow(string Key, string Label, int Count);
+
+    private sealed record SubjectOption(int Id, string Title);
+
+    private enum TaskState
+    {
+        Open,
+        Overdue,
+        Closed
+    }
+}

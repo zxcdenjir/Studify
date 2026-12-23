@@ -1,0 +1,347 @@
+@page "/users"
+@attribute [Authorize(Policy = ApplicationPolicies.AdminOnly)]
+
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject ILogger<Users> Logger
+@inject TerminologyService T
+
+<PageTitle>Пользователи — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Администрирование</span>
+        <h1 class="page-title">Пользователи</h1>
+    </div>
+    <div class="page-actions">
+        @if (currentIsPrimaryAdmin)
+        {
+            <a class="btn btn-primary" href="users/new-admin">
+                <Icon Name="plus" Class="icon-sm"/> Создать администратора
+            </a>
+        }
+        <a class="btn @(currentIsPrimaryAdmin ? "btn-ghost" : "btn-primary")" href="users/bulk">
+            <Icon Name="plus" Class="icon-sm"/> @T.S("Добавить списком")
+        </a>
+        <a class="btn btn-ghost" href="settings">
+            <Icon Name="settings" Class="icon-sm"/> Настройки
+        </a>
+        <a class="btn btn-ghost" href="cabinet">
+            <Icon Name="user" Class="icon-sm"/> В кабинет
+        </a>
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем пользователей"/>
+}
+else if (loadFailed)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Не удалось загрузить пользователей</h3>
+        <p>Сервер не ответил. Обновите страницу и попробуйте ещё раз.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="users">Повторить</a>
+    </div>
+}
+else
+{
+    @if (Deleted == "1")
+    {
+        <div class="alert alert-success mb-3" role="status">Пользователь удалён.</div>
+    }
+    @if (CreatedAdmin == "1")
+    {
+        <div class="alert alert-success mb-3" role="status">Администратор создан.</div>
+    }
+
+    <dl class="stat-grid">
+        <div class="stat">
+            <dt>Всего пользователей</dt>
+            <dd>@rows.Count</dd>
+        </div>
+        <div class="stat">
+            <dt>@T.S("Студенты")</dt>
+            <dd>@StudentCount</dd>
+        </div>
+        <div class="stat">
+            <dt>@T.S("Преподаватели")</dt>
+            <dd>@TeacherCount</dd>
+        </div>
+        <div class="stat">
+            <dt>Администраторы</dt>
+            <dd>@AdminCount</dd>
+        </div>
+    </dl>
+
+    <form class="users-filters surface surface-pad" method="get" action="users">
+        <div class="users-filter-field">
+            <label for="UsersSearch" class="form-label">Поиск</label>
+            <input type="search" id="UsersSearch" name="q" class="form-control form-control-sm"
+                   value="@Query" placeholder="@T.S("ФИО, email или группа")"/>
+        </div>
+        <div class="users-filter-field">
+            <label for="UsersRole" class="form-label">Роль</label>
+            <select id="UsersRole" name="role" class="form-select form-select-sm" data-auto-submit>
+                <option value="" selected="@(ActiveRole == AllRole)">Все роли</option>
+                <option value="administrator" selected="@(ActiveRole == "administrator")">Администраторы</option>
+                <option value="teacher" selected="@(ActiveRole == "teacher")">@T.S("Преподаватели")</option>
+                <option value="student" selected="@(ActiveRole == "student")">@T.S("Студенты")</option>
+            </select>
+        </div>
+        <div class="users-filter-actions">
+            <button type="submit" class="btn btn-primary btn-sm">Найти</button>
+            @if (HasFilters)
+            {
+                <a class="btn btn-ghost btn-sm" href="users">Сбросить</a>
+            }
+        </div>
+    </form>
+
+    @if (rows.Count == 0)
+    {
+        <div class="empty-state surface">
+            <Icon Name="users"/>
+            <h3>Пользователей пока нет</h3>
+        </div>
+    }
+    else if (FilteredRows.Count == 0)
+    {
+        <div class="empty-state surface">
+            <Icon Name="search"/>
+            <h3>Ничего не найдено</h3>
+            <p>Под выбранные условия пользователи не подходят. Измените запрос или сбросьте фильтры.</p>
+            <a class="btn btn-ghost btn-sm mt-3" href="users">Показать всех</a>
+        </div>
+    }
+    else
+    {
+        <p class="list-count">Показано @ShownFrom–@ShownTo из @FilteredRows.Count</p>
+        <div class="user-list surface">
+            @foreach (var row in PagedRows)
+            {
+                <article class="user-row">
+                    <span class="avatar">@Initial(row.FullName)</span>
+
+                    <div class="user-main">
+                        <div class="user-name-line">
+                            <strong>@row.FullName</strong>
+                            @if (row.IsPrimaryAdmin)
+                            {
+                                <span class="chip tone-brand">Главный администратор</span>
+                            }
+                            @if (row.Id == currentUserId)
+                            {
+                                <span class="chip chip-plain">это вы</span>
+                            }
+                        </div>
+                        <span class="user-email">@row.Email</span>
+                        @if (row.Roles.Contains(ApplicationRoles.Student))
+                        {
+                            <span class="user-group">@(row.GroupName ?? T.S("Группа не назначена"))</span>
+                        }
+                    </div>
+
+                    <div class="user-roles">
+                        @if (row.Roles.Count == 0)
+                        {
+                            <span class="chip tone-slate">Без роли</span>
+                        }
+                        else
+                        {
+                            @foreach (var role in row.Roles)
+                            {
+                                <span class="chip @RoleTone(role)">@T.S(role)</span>
+                            }
+                        }
+                    </div>
+
+                    <a class="btn btn-ghost btn-sm user-edit" href="users/@row.Id">
+                        <Icon Name="pen" Class="icon-sm"/> Изменить
+                    </a>
+                </article>
+            }
+        </div>
+        <Pager CurrentPage="CurrentPage" TotalPages="TotalPages" PageUrl="PageUrl" Label="Страницы пользователей"/>
+    }
+}
+
+@code {
+    private const string AllRole = "";
+    private const int PageSize = 25;
+
+    [Parameter, SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "role")]
+    public string? RoleFilter { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "deleted")]
+    public string? Deleted { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "createdAdmin")]
+    public string? CreatedAdmin { get; set; }
+
+    [Parameter, SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    private List<UserRow> rows = [];
+    private string? currentUserId;
+    private bool currentIsPrimaryAdmin;
+    private bool isLoading = true;
+    private bool loadFailed;
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(FilteredRows.Count / (double)PageSize));
+    private int CurrentPage => Math.Clamp(PageQuery ?? 1, 1, TotalPages);
+    private List<UserRow> PagedRows => FilteredRows.Skip((CurrentPage - 1) * PageSize).Take(PageSize).ToList();
+    private int ShownFrom => FilteredRows.Count == 0 ? 0 : (CurrentPage - 1) * PageSize + 1;
+    private int ShownTo => Math.Min(FilteredRows.Count, CurrentPage * PageSize);
+
+    private string PageUrl(int targetPage)
+    {
+        var parts = new List<string>();
+        if (SearchQuery is not null)
+        {
+            parts.Add($"q={Uri.EscapeDataString(SearchQuery)}");
+        }
+
+        if (ActiveRole != AllRole)
+        {
+            parts.Add($"role={Uri.EscapeDataString(ActiveRole)}");
+        }
+
+        parts.Add($"page={targetPage}");
+        return "users?" + string.Join("&", parts);
+    }
+
+    private string ActiveRole => RoleFilter switch
+    {
+        "administrator" => "administrator",
+        "teacher" => "teacher",
+        "student" => "student",
+        _ => AllRole
+    };
+
+    private string? SearchQuery => string.IsNullOrWhiteSpace(Query) ? null : Query.Trim();
+
+    private bool HasFilters => ActiveRole != AllRole || SearchQuery is not null;
+
+    private int StudentCount => rows.Count(row => row.Roles.Contains(ApplicationRoles.Student));
+    private int TeacherCount => rows.Count(row => row.Roles.Contains(ApplicationRoles.Teacher));
+    private int AdminCount => rows.Count(row => row.Roles.Contains(ApplicationRoles.Administrator));
+
+    private List<UserRow> FilteredRows => rows
+        .Where(row => (ActiveRole == AllRole || row.Roles.Any(role => RoleKey(role) == ActiveRole))
+            && (SearchQuery is null || Matches(row, SearchQuery)))
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var current = await UserManager.GetUserAsync(authState.User);
+            currentUserId = current?.Id;
+            currentIsPrimaryAdmin = current?.IsPrimaryAdmin == true;
+
+            var users = await UserManager.Users
+                .AsNoTracking()
+                .Select(user => new
+                {
+                    user.Id,
+                    user.FullName,
+                    user.Email,
+                    user.IsPrimaryAdmin,
+                    GroupName = user.Group != null ? user.Group.Name : null
+                })
+                .ToListAsync();
+
+            var roleLinks = await (
+                from userRole in DbContext.UserRoles.AsNoTracking()
+                join role in DbContext.Roles.AsNoTracking() on userRole.RoleId equals role.Id
+                select new { userRole.UserId, RoleName = role.Name! })
+                .ToListAsync();
+
+            var rolesByUser = roleLinks
+                .GroupBy(link => link.UserId)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.Select(link => link.RoleName).OrderBy(RoleOrder).ToList());
+
+            rows = users
+                .Select(user =>
+                {
+                    var userRoles = rolesByUser.TryGetValue(user.Id, out var found) ? found : [];
+                    return new UserRow(
+                        user.Id,
+                        string.IsNullOrWhiteSpace(user.FullName) ? "Без имени" : user.FullName,
+                        user.Email ?? "Почта не указана",
+                        // Группа относится только к студентам.
+                        userRoles.Contains(ApplicationRoles.Student) ? user.GroupName : null,
+                        userRoles,
+                        user.IsPrimaryAdmin);
+                })
+                .OrderBy(row => row.FullName, StringComparer.CurrentCulture)
+                .ThenBy(row => row.Email, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить список пользователей");
+            loadFailed = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private static bool Matches(UserRow row, string query) =>
+        row.FullName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+        || row.Email.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || (row.GroupName?.Contains(query, StringComparison.CurrentCultureIgnoreCase) ?? false);
+
+    private static string RoleKey(string role) => role switch
+    {
+        ApplicationRoles.Administrator => "administrator",
+        ApplicationRoles.Teacher => "teacher",
+        ApplicationRoles.Student => "student",
+        _ => ""
+    };
+
+    private static int RoleOrder(string role) => role switch
+    {
+        ApplicationRoles.Administrator => 0,
+        ApplicationRoles.Teacher => 1,
+        ApplicationRoles.Student => 2,
+        _ => 3
+    };
+
+    private static string RoleTone(string role) => role switch
+    {
+        ApplicationRoles.Administrator => "tone-brand",
+        ApplicationRoles.Teacher => "tone-sky",
+        ApplicationRoles.Student => "tone-mint",
+        _ => "tone-slate"
+    };
+
+    private static string Initial(string name)
+    {
+        var source = string.IsNullOrWhiteSpace(name) ? "?" : name.Trim();
+        return char.ToUpperInvariant(source[0]).ToString();
+    }
+
+    private sealed record UserRow(
+        string Id,
+        string FullName,
+        string Email,
+        string? GroupName,
+        List<string> Roles,
+        bool IsPrimaryAdmin);
+}

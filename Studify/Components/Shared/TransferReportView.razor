@@ -1,0 +1,112 @@
+@using System.Text
+
+@if (Report is not null)
+{
+    <section class="transfer-report surface surface-pad" aria-live="polite">
+        <div class="transfer-report-head">
+            <div>
+                <span class="side-label">Результат импорта</span>
+                <h2>Отчёт</h2>
+            </div>
+            <div class="transfer-report-counts">
+                <span class="chip tone-mint">Создано: @Report.Created</span>
+                <span class="chip tone-sky">Обновлено: @Report.Updated</span>
+                <span class="chip chip-plain">Пропущено: @Report.Skipped</span>
+                @if (Report.Errors > 0)
+                {
+                    <span class="chip tone-rose">Ошибок: @Report.Errors</span>
+                }
+            </div>
+        </div>
+
+        @if (Report.Lines.Count > 0)
+        {
+            <ul class="transfer-report-lines">
+                @foreach (var line in Report.Lines)
+                {
+                    <li>@line</li>
+                }
+            </ul>
+        }
+
+        @if (Report.Credentials.Count > 0)
+        {
+            <div class="alert alert-warning transfer-credentials" role="status">
+                Новым пользователям сгенерированы временные пароли. Сохраните или передайте их сейчас — отчёт показывается один раз и после обновления страницы пароли не отобразятся.
+            </div>
+            <details class="transfer-report-details transfer-credentials" open>
+                <summary>Логины и пароли новых пользователей (@Report.Credentials.Count)</summary>
+                <div class="bulk-preview-wrap surface transfer-credentials-wrap">
+                    <div class="bulk-credentials-head">
+                        <strong>Логины и пароли</strong>
+                        <a class="btn btn-ghost btn-sm" href="@CredentialsCsvUrl" download="imported-users-credentials.csv">
+                            <Icon Name="download" Class="icon-sm"/> Скачать CSV
+                        </a>
+                    </div>
+                    <table class="bulk-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">ФИО</th>
+                                <th scope="col">Email</th>
+                                <th scope="col">Пароль</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var credential in Report.Credentials)
+                            {
+                                <tr>
+                                    <td>@credential.FullName</td>
+                                    <td>@credential.Email</td>
+                                    <td><code>@credential.Password</code></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+        }
+
+        @if (Report.Messages.Count > 0)
+        {
+            <details class="transfer-report-details" open="@(Report.Errors > 0 ? "open" : null)">
+                <summary>Сообщения и ошибки (@Report.Messages.Count)</summary>
+                <ul>
+                    @foreach (var message in Report.Messages)
+                    {
+                        <li>@message</li>
+                    }
+                </ul>
+            </details>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public ImportReport? Report { get; set; }
+
+    private string CredentialsCsvUrl
+    {
+        get
+        {
+            if (Report is null || Report.Credentials.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var builder = new StringBuilder("\uFEFFФИО;Email;Пароль\r\n");
+            foreach (var credential in Report.Credentials)
+            {
+                builder.Append(Csv(credential.FullName)).Append(';')
+                    .Append(Csv(credential.Email)).Append(';')
+                    .Append(Csv(credential.Password)).Append("\r\n");
+            }
+
+            return "data:text/csv;charset=utf-8," + Uri.EscapeDataString(builder.ToString());
+        }
+    }
+
+    private static string Csv(string value) =>
+        value.Contains(';') || value.Contains('"') || value.Contains('\n') || value.Contains('\r')
+            ? $"\"{value.Replace("\"", "\"\"")}\""
+            : value;
+}

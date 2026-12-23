@@ -1,0 +1,861 @@
+@page "/users/{Id}"
+@attribute [Authorize(Policy = ApplicationPolicies.AdminOnly)]
+@attribute [ExcludeFromInteractiveRouting]
+
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject UploadedFileStorage Storage
+@inject NavigationManager NavigationManager
+@inject AuditLogService Audit
+@inject ILogger<UserEdit> Logger
+@inject TerminologyService T
+
+<PageTitle>@(target is null ? "Пользователь" : $"Пользователь: {target.FullName}") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Пользователи</span>
+        <h1 class="page-title">@(target?.FullName ?? "Пользователь")</h1>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="users">
+            <Icon Name="users" Class="icon-sm"/> К списку пользователей
+        </a>
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем пользователя"/>
+}
+else if (loadFailed)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Не удалось загрузить пользователя</h3>
+        <p>Сервер не ответил. Обновите страницу и попробуйте ещё раз.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="users">К списку пользователей</a>
+    </div>
+}
+else if (notFound || target is null)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Пользователь не найден</h3>
+        <p>Возможно, учётная запись была удалена. Вернитесь к списку пользователей.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="users">К списку пользователей</a>
+    </div>
+}
+else
+{
+    @if (!string.IsNullOrEmpty(savedMessage))
+    {
+        <div class="alert alert-success mb-3" role="status">@savedMessage</div>
+    }
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-danger mb-3" role="alert">@errorMessage</div>
+    }
+
+    <div class="user-edit-layout">
+        <div class="user-edit-main">
+            <section class="user-summary surface surface-pad">
+                <span class="avatar avatar-lg">@Initial(target.FullName)</span>
+                <div class="user-summary-text">
+                    <strong>@target.FullName</strong>
+                    <span>@(target.Email ?? "Почта не указана")</span>
+                    @if (currentRoles.Contains(ApplicationRoles.Student))
+                    {
+                        <span>@(target.GroupId is null ? T.S("Группа не назначена") : groupName)</span>
+                    }
+                </div>
+                <div class="user-summary-roles">
+                    @if (target.IsPrimaryAdmin)
+                    {
+                        <span class="chip tone-brand">Главный администратор</span>
+                    }
+                    @if (currentRoles.Count == 0)
+                    {
+                        <span class="chip tone-slate">Без роли</span>
+                    }
+                    else
+                    {
+                        @foreach (var role in currentRoles)
+                        {
+                            <span class="chip @RoleTone(role)">@T.S(role)</span>
+                        }
+                    }
+                </div>
+            </section>
+
+            <section class="account-card surface">
+                <div class="user-form-head">
+                    <h2>@T.S("Роли и группа")</h2>
+                    <p class="form-text mb-0">
+                        Изменения вступают в силу сразу. Если добавить или убрать роль, пользователю может
+                        понадобиться выйти и войти снова, чтобы меню обновилось.
+                    </p>
+                </div>
+
+                @if (isSelf)
+                {
+                    <div class="alert alert-info mb-3" role="status">
+                        Это ваша учётная запись. Роли может изменить только другой администратор.
+                    </div>
+                }
+                @if (isTargetAdmin && !isSelf && !CanManageAdmins)
+                {
+                    <div class="alert alert-info mb-3" role="status">
+                        Этот пользователь — администратор. Изменять администраторов и назначать роль администратора может только главный администратор.
+                    </div>
+                }
+
+                <EditForm Model="Input" method="post" Enhance="false" OnValidSubmit="SaveAsync"
+                          FormName="userEdit" data-unsaved-guard>
+                    <DataAnnotationsValidator/>
+                    <ValidationSummary class="text-danger" role="alert"/>
+
+                    <div class="field">
+                        <label for="Input.GroupId" class="form-label">@T.S("Учебная группа")</label>
+                        <InputSelect id="Input.GroupId" class="form-select" @bind-Value="Input.GroupId">
+                            <option value="0">@T.S("Без группы")</option>
+                            @foreach (var group in groups)
+                            {
+                                <option value="@group.Id">@group.Name</option>
+                            }
+                        </InputSelect>
+                        <div class="form-text">
+                            @T.S("Группа нужна только студенту: он видит задания своей группы. Если роли «Студент» нет, группа не сохраняется.")
+                        </div>
+                    </div>
+
+                    <fieldset class="field">
+                        <legend class="form-label">Роли</legend>
+                        <div class="user-role-options">
+                            <label class="user-role-option @(!CanEditRoles || !CanManageAdmins ? "is-disabled" : null)">
+                                <InputCheckbox @bind-Value="Input.IsStudent" class="form-check-input"
+                                               disabled="@(!CanEditRoles)"/>
+                                <span class="user-role-text">
+                                    <strong>@T.S("Студент")</strong>
+                                    <small>@T.S("Материалы, задания своей группы, сдача работ и результаты проверки.")</small>
+                                </span>
+                            </label>
+                            <label class="user-role-option @(!CanEditRoles ? "is-disabled" : null)">
+                                <InputCheckbox @bind-Value="Input.IsTeacher" class="form-check-input"
+                                               disabled="@(!CanEditRoles)"/>
+                                <span class="user-role-text">
+                                    <strong>@T.S("Преподаватель")</strong>
+                                    <small>Предметы, темы, видео, задания и проверка сданных работ.</small>
+                                </span>
+                            </label>
+                            <label class="user-role-option @(isSelf || !CanManageAdmins ? "is-disabled" : null)">
+                                <InputCheckbox @bind-Value="Input.IsAdmin" class="form-check-input"
+                                               disabled="@(isSelf || !CanManageAdmins)"/>
+                                <span class="user-role-text">
+                                    <strong>Администратор</strong>
+                                    <small>Полный доступ: пользователи, роли и системные настройки. Состав администраторов меняет главный администратор.</small>
+                                </span>
+                            </label>
+                        </div>
+                        @if (!string.IsNullOrEmpty(rolesError))
+                        {
+                            <div class="text-danger" role="alert">@rolesError</div>
+                        }
+                    </fieldset>
+
+                    <div class="user-form-actions">
+                        <button type="submit" class="btn btn-primary" disabled="@isSaving">
+                            @(isSaving ? "Сохраняем…" : "Сохранить изменения")
+                        </button>
+                        <a class="btn btn-ghost" href="users">Отмена</a>
+                    </div>
+                </EditForm>
+            </section>
+
+            <section class="account-card surface">
+                <div class="user-form-head">
+                    <h2>Пароль</h2>
+                    <p class="form-text mb-0">
+                        Администратор может задать пользователю новый пароль или сгенерировать его автоматически.
+                        Сгенерированный пароль показывается один раз — передайте его пользователю.
+                    </p>
+                </div>
+
+                @if (!string.IsNullOrEmpty(passwordMessage))
+                {
+                    <div class="alert alert-success mb-3" role="status">
+                        @passwordMessage
+                        @if (!string.IsNullOrEmpty(generatedPassword))
+                        {
+                            <div class="mt-2">Новый пароль: <code>@generatedPassword</code></div>
+                        }
+                    </div>
+                }
+
+                @if (!string.IsNullOrEmpty(passwordError))
+                {
+                    <div class="alert alert-danger mb-3" role="alert">@passwordError</div>
+                }
+
+                @if (isSelf)
+                {
+                    <p class="form-text mb-0">
+                        Свой пароль измените в <a href="Account/Manage/ChangePassword">профиле</a>.
+                    </p>
+                }
+                else if (!CanResetPassword)
+                {
+                    <div class="user-danger-block" role="status">
+                        <Icon Name="lock" Class="icon-sm"/>
+                        <span>Сбрасывать пароль администратора может только главный администратор.</span>
+                    </div>
+                }
+                else
+                {
+                    <EditForm Model="PasswordInput" method="post" Enhance="false" OnValidSubmit="ResetPasswordAsync" FormName="resetPassword">
+                        <div class="field">
+                            <label for="ResetPasswordInput" class="form-label">Новый пароль</label>
+                            <InputText id="ResetPasswordInput" class="form-control" @bind-Value="PasswordInput.NewPassword"
+                                       type="password" autocomplete="new-password" placeholder="Оставьте пустым для генерации"/>
+                        </div>
+                        <label class="form-check mb-3">
+                            <InputCheckbox class="form-check-input" @bind-Value="PasswordInput.Generate"/>
+                            <span class="form-check-label">Сгенерировать пароль автоматически</span>
+                        </label>
+                        <button type="submit" class="btn btn-primary">
+                            <Icon Name="lock" Class="icon-sm"/> Сбросить пароль
+                        </button>
+                    </EditForm>
+                }
+            </section>
+
+            <section class="account-card surface user-danger">
+                <div class="user-form-head">
+                    <h2>Опасная зона</h2>
+                    <p class="form-text mb-0">
+                        Удаление учётной записи необратимо. Удалять пользователей может только администратор.
+                    </p>
+                </div>
+
+                @if (dependencies is { } deps)
+                {
+                    <ul class="user-danger-facts" aria-label="Связанные данные пользователя">
+                        <li><span>Предметы</span><strong>@deps.Sections</strong></li>
+                        <li><span>Темы</span><strong>@deps.Posts</strong></li>
+                        <li><span>Задания</span><strong>@deps.Tasks</strong></li>
+                        <li><span>Видеоролики</span><strong>@deps.Videos</strong></li>
+                        <li><span>Сдачи</span><strong>@deps.Submissions</strong></li>
+                    </ul>
+                }
+
+                @if (deleteBlockReason is not null)
+                {
+                    <div class="user-danger-block" role="status">
+                        <Icon Name="lock" Class="icon-sm"/>
+                        <span>@deleteBlockReason</span>
+                    </div>
+                    @if (pendingDelete)
+                    {
+                        @* Скрытая форма нужна, чтобы POST с устаревшей/подделанной формой
+                           обработался серверной проверкой, а не падал на привязке формы. *@
+                        <EditForm Model="DeleteInput" method="post" Enhance="false" OnSubmit="DeleteUserAsync"
+                                  FormName="deleteUser" hidden aria-hidden="true">
+                            <span class="visually-hidden">Удаление пользователя недоступно.</span>
+                        </EditForm>
+                    }
+                }
+                else if (pendingDelete)
+                {
+                    <div class="user-danger-confirm" role="alert">
+                        <p>
+                            <strong>Удалить пользователя «@target.FullName»?</strong>
+                            @if (dependencies is { Submissions: > 0 } deleteDeps)
+                            {
+                                <span> Его сдачи (@deleteDeps.Submissions) и загруженные файлы будут удалены без возможности восстановления.</span>
+                            }
+                            else
+                            {
+                                <span> Действие нельзя отменить.</span>
+                            }
+                        </p>
+                        <EditForm Model="DeleteInput" method="post" Enhance="false" OnSubmit="DeleteUserAsync"
+                                  FormName="deleteUser" class="user-danger-actions">
+                            <button type="submit" class="btn btn-danger" disabled="@isDeleting">
+                                @(isDeleting ? "Удаляем…" : "Удалить пользователя")
+                            </button>
+                            <a class="btn btn-ghost" href="users/@target.Id">Отмена</a>
+                        </EditForm>
+                    </div>
+                }
+                else
+                {
+                    <a class="btn btn-danger" href="users/@target.Id?delete=1">
+                        <Icon Name="trash" Class="icon-sm"/> Удалить пользователя
+                    </a>
+                }
+            </section>
+        </div>
+
+        <aside class="user-edit-side">
+            <section class="side-card surface surface-pad">
+                <span class="side-label">Что дают роли</span>
+                <ul class="legend-list">
+                    <li class="legend-item">
+                        <span class="dot tone-mint"></span>
+                        <span class="legend-text">
+                            <strong>@T.S("Студент")</strong>
+                            <small>@T.S("видит материалы и задания своей группы")</small>
+                        </span>
+                    </li>
+                    <li class="legend-item">
+                        <span class="dot tone-sky"></span>
+                        <span class="legend-text">
+                            <strong>@T.S("Преподаватель")</strong>
+                            <small>управляет контентом и проверяет работы</small>
+                        </span>
+                    </li>
+                    <li class="legend-item">
+                        <span class="dot tone-brand"></span>
+                        <span class="legend-text">
+                            <strong>Администратор</strong>
+                            <small>управляет пользователями и настройками</small>
+                        </span>
+                    </li>
+                </ul>
+            </section>
+        </aside>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public string Id { get; set; } = string.Empty;
+
+    [SupplyParameterFromForm]
+    private UserEditInput Input { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "deleteUser")]
+    private DeleteUserInput DeleteInput { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "resetPassword")]
+    private ResetPasswordInput PasswordInput { get; set; } = default!;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [SupplyParameterFromQuery(Name = "saved")]
+    private string? Saved { get; set; }
+
+    [SupplyParameterFromQuery(Name = "delete")]
+    private int? DeleteQuery { get; set; }
+
+    private ApplicationUser? currentAdmin;
+    private ApplicationUser? target;
+    private List<GroupOption> groups = [];
+    private List<string> currentRoles = [];
+    private DeleteDependencies? dependencies;
+    private string? deleteBlockReason;
+    private string groupName = string.Empty;
+    private bool isLoading = true;
+    private bool loadFailed;
+    private bool notFound;
+    private bool isSelf;
+    private bool isSaving;
+    private bool isDeleting;
+    private bool pendingDelete;
+    private string? rolesError;
+    private string? errorMessage;
+    private string? passwordMessage;
+    private string? passwordError;
+    private string? generatedPassword;
+    private string savedMessage = "";
+
+    private bool CanManageAdmins => currentAdmin?.IsPrimaryAdmin == true;
+    private bool isTargetAdmin => currentRoles.Contains(ApplicationRoles.Administrator);
+    private bool CanEditRoles => !isSelf && (!isTargetAdmin || CanManageAdmins);
+    private bool CanResetPassword => target is not null && currentAdmin is not null && !isSelf && (!isTargetAdmin || CanManageAdmins);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var isPost = HttpContext?.Request.Method == "POST";
+        Input ??= new UserEditInput();
+        DeleteInput ??= new DeleteUserInput();
+        PasswordInput ??= new ResetPasswordInput();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            currentAdmin = await UserManager.GetUserAsync(authState.User);
+            target = await UserManager.FindByIdAsync(Id);
+
+            if (target is null)
+            {
+                notFound = true;
+                return;
+            }
+
+            isSelf = currentAdmin is not null && target.Id == currentAdmin.Id;
+            currentRoles = (await UserManager.GetRolesAsync(target))
+                .OrderBy(RoleOrder)
+                .ToList();
+
+            groups = await DbContext.Groups
+                .AsNoTracking()
+                .OrderBy(group => group.Name)
+                .Select(group => new GroupOption(group.Id, group.Name))
+                .ToListAsync();
+
+            if (target.GroupId is int groupId)
+            {
+                groupName = groups.FirstOrDefault(group => group.Id == groupId)?.Name ?? T.S("Группа не найдена");
+            }
+
+            dependencies = new DeleteDependencies(
+                await DbContext.Sections.CountAsync(section => section.OwnerId == target.Id),
+                await DbContext.Posts.CountAsync(post => post.AuthorId == target.Id),
+                await DbContext.CourseTasks.CountAsync(task => task.TeacherId == target.Id),
+                await DbContext.Videos.CountAsync(video => video.AuthorId == target.Id),
+                await DbContext.TaskSubmissions.CountAsync(submission => submission.StudentId == target.Id));
+
+            pendingDelete = DeleteQuery is > 0;
+            deleteBlockReason = await GetDeleteBlockReasonAsync();
+
+            if (!isPost)
+            {
+                Input = new UserEditInput
+                {
+                    GroupId = currentRoles.Contains(ApplicationRoles.Student) ? target.GroupId ?? 0 : 0,
+                    IsStudent = currentRoles.Contains(ApplicationRoles.Student),
+                    IsTeacher = currentRoles.Contains(ApplicationRoles.Teacher),
+                    IsAdmin = currentRoles.Contains(ApplicationRoles.Administrator)
+                };
+            }
+
+            if (Saved == "1")
+            {
+                savedMessage = "Изменения сохранены.";
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить пользователя {UserId}", Id);
+            loadFailed = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task SaveAsync(EditContext context)
+    {
+        if (isSaving || target is null || currentAdmin is null || !context.Validate())
+        {
+            return;
+        }
+
+        rolesError = null;
+        errorMessage = null;
+        savedMessage = "";
+
+        if (Input.GroupId < 0
+            || (Input.GroupId > 0 && !groups.Any(group => group.Id == Input.GroupId)))
+        {
+            errorMessage = T.S("Выберите группу из списка или оставьте пользователя без группы.");
+            return;
+        }
+
+        var beforeRoles = currentRoles.ToHashSet();
+        var requestedRoles = isSelf ? beforeRoles.ToHashSet() : BuildRequestedRoles(Input);
+
+        if (requestedRoles.Count == 0)
+        {
+            rolesError = "Назначьте пользователю хотя бы одну роль.";
+            return;
+        }
+
+        if (!isSelf && beforeRoles.Contains(ApplicationRoles.Administrator) && !CanManageAdmins)
+        {
+            rolesError = "Изменять администраторов может только главный администратор.";
+            return;
+        }
+
+        if (!CanManageAdmins && requestedRoles.Contains(ApplicationRoles.Administrator) && !beforeRoles.Contains(ApplicationRoles.Administrator))
+        {
+            rolesError = "Назначать администраторов может только главный администратор.";
+            return;
+        }
+
+        if (target.IsPrimaryAdmin && !requestedRoles.Contains(ApplicationRoles.Administrator))
+        {
+            rolesError = "Нельзя снять роль с главного администратора.";
+            return;
+        }
+
+        if (beforeRoles.Contains(ApplicationRoles.Administrator)
+            && !requestedRoles.Contains(ApplicationRoles.Administrator))
+        {
+            var administrators = await UserManager.GetUsersInRoleAsync(ApplicationRoles.Administrator);
+            if (administrators.Count <= 1)
+            {
+                rolesError = "Нельзя снять роль администратора с последнего администратора.";
+                return;
+            }
+        }
+
+        isSaving = true;
+
+        try
+        {
+            // Учебная группа — атрибут студента: преподавателям и администраторам она не нужна.
+            var newGroupId = requestedRoles.Contains(ApplicationRoles.Student) && Input.GroupId > 0
+                ? Input.GroupId
+                : (int?)null;
+
+            if (target.GroupId != newGroupId)
+            {
+                target.GroupId = newGroupId;
+                var groupResult = await UserManager.UpdateAsync(target);
+                if (!groupResult.Succeeded)
+                {
+                    errorMessage = string.Join(" ", groupResult.Errors.Select(error => error.Description));
+                    return;
+                }
+            }
+
+            var toRemove = beforeRoles
+                .Where(role => !requestedRoles.Contains(role))
+                .OrderBy(RoleOrder)
+                .ToList();
+            var toAdd = requestedRoles
+                .Where(role => !beforeRoles.Contains(role))
+                .OrderBy(RoleOrder)
+                .ToList();
+
+            foreach (var role in toRemove)
+            {
+                var result = await UserManager.RemoveFromRoleAsync(target, role);
+                if (!result.Succeeded)
+                {
+                    errorMessage = string.Join(" ", result.Errors.Select(error => error.Description));
+                    return;
+                }
+            }
+
+            foreach (var role in toAdd)
+            {
+                var result = await UserManager.AddToRoleAsync(target, role);
+                if (!result.Succeeded)
+                {
+                    errorMessage = string.Join(" ", result.Errors.Select(error => error.Description));
+                    return;
+                }
+            }
+
+            Logger.LogInformation(
+                "Администратор {AdminId} обновил пользователя {UserId}: роли {Roles}, группа {GroupId}",
+                currentAdmin.Id,
+                target.Id,
+                string.Join(", ", requestedRoles.OrderBy(RoleOrder)),
+                newGroupId);
+
+            NavigationManager.NavigateTo($"users/{target.Id}?saved=1", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось сохранить пользователя {UserId}", Id);
+            errorMessage = "Не удалось сохранить изменения. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task<string?> GetDeleteBlockReasonAsync()
+    {
+        if (target is null || currentAdmin is null)
+        {
+            return "Недостаточно прав для удаления пользователя.";
+        }
+
+        if (isSelf)
+        {
+            return "Нельзя удалить собственную учётную запись. Это может сделать другой администратор.";
+        }
+
+        if (target.IsPrimaryAdmin)
+        {
+            return "Нельзя удалить главного администратора.";
+        }
+
+        if (currentRoles.Contains(ApplicationRoles.Administrator) && !CanManageAdmins)
+        {
+            return "Удалять администраторов может только главный администратор.";
+        }
+
+        if (currentRoles.Contains(ApplicationRoles.Administrator))
+        {
+            var administrators = await UserManager.GetUsersInRoleAsync(ApplicationRoles.Administrator);
+            if (administrators.Count <= 1)
+            {
+                return "Нельзя удалить последнего администратора.";
+            }
+        }
+
+        if (dependencies is { } deps)
+        {
+            var parts = new List<string>();
+            if (deps.Sections > 0)
+            {
+                parts.Add($"предметы — {deps.Sections}");
+            }
+
+            if (deps.Posts > 0)
+            {
+                parts.Add($"темы — {deps.Posts}");
+            }
+
+            if (deps.Tasks > 0)
+            {
+                parts.Add($"задания — {deps.Tasks}");
+            }
+
+            if (deps.Videos > 0)
+            {
+                parts.Add($"видеоролики — {deps.Videos}");
+            }
+
+            if (parts.Count > 0)
+            {
+                return $"Сначала удалите или передайте материалы пользователя: {string.Join(", ", parts)}. "
+                    + "Пока они закреплены за учётной записью, удалить её нельзя.";
+            }
+        }
+
+        return null;
+    }
+
+    private async Task DeleteUserAsync(EditContext context)
+    {
+        if (isDeleting || target is null || currentAdmin is null)
+        {
+            return;
+        }
+
+        errorMessage = null;
+        savedMessage = "";
+
+        // Повторная проверка на сервере: состояние могло измениться между открытием формы и отправкой.
+        dependencies = new DeleteDependencies(
+            await DbContext.Sections.CountAsync(section => section.OwnerId == target.Id),
+            await DbContext.Posts.CountAsync(post => post.AuthorId == target.Id),
+            await DbContext.CourseTasks.CountAsync(task => task.TeacherId == target.Id),
+            await DbContext.Videos.CountAsync(video => video.AuthorId == target.Id),
+            await DbContext.TaskSubmissions.CountAsync(submission => submission.StudentId == target.Id));
+        deleteBlockReason = await GetDeleteBlockReasonAsync();
+
+        if (deleteBlockReason is not null)
+        {
+            pendingDelete = false;
+            return;
+        }
+
+        isDeleting = true;
+
+        try
+        {
+            var submissions = await DbContext.TaskSubmissions
+                .Where(submission => submission.StudentId == target.Id)
+                .Select(submission => new { submission.Id, submission.StoredName })
+                .ToListAsync();
+
+            if (submissions.Count > 0)
+            {
+                // Сначала убираем сдачи и их файлы, затем саму учётную запись.
+                await DbContext.TaskSubmissions
+                    .Where(submission => submission.StudentId == target.Id)
+                    .ExecuteDeleteAsync();
+
+                foreach (var submission in submissions)
+                {
+                    Storage.DeleteSubmission(submission.StoredName);
+                }
+            }
+
+            var deletedId = target.Id;
+            var deletedName = target.FullName;
+            var deletedEmail = target.Email ?? "без почты";
+            var result = await UserManager.DeleteAsync(target);
+            if (!result.Succeeded)
+            {
+                errorMessage = string.Join(" ", result.Errors.Select(error => error.Description));
+                return;
+            }
+
+            Logger.LogInformation(
+                "Администратор {AdminId} удалил пользователя {UserId} ({UserName}); сдач и файлов удалено: {SubmissionCount}",
+                currentAdmin.Id,
+                deletedId,
+                deletedName,
+                submissions.Count);
+
+            await Audit.RecordAsync(
+                currentAdmin.Id,
+                currentAdmin.FullName,
+                "user.deleted",
+                "user",
+                deletedId,
+                $"Удалён пользователь «{deletedName}» ({deletedEmail}); удалено сдач и файлов: {submissions.Count}.");
+
+            NavigationManager.NavigateTo("users?deleted=1", forceLoad: true);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось удалить пользователя {UserId}", Id);
+            errorMessage = "Не удалось удалить пользователя. Попробуйте ещё раз.";
+        }
+        finally
+        {
+            isDeleting = false;
+        }
+    }
+
+    private async Task ResetPasswordAsync(EditContext context)
+    {
+        if (target is null || currentAdmin is null)
+        {
+            return;
+        }
+
+        passwordMessage = null;
+        passwordError = null;
+        generatedPassword = null;
+
+        if (isSelf)
+        {
+            passwordError = "Свой пароль измените в профиле.";
+            return;
+        }
+
+        if (currentRoles.Contains(ApplicationRoles.Administrator) && !CanManageAdmins)
+        {
+            passwordError = "Сбрасывать пароль администратора может только главный администратор.";
+            return;
+        }
+
+        var password = PasswordInput.Generate
+            ? PasswordGenerator.Generate()
+            : PasswordInput.NewPassword ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            passwordError = "Укажите новый пароль или отметьте «Сгенерировать пароль автоматически».";
+            return;
+        }
+
+        try
+        {
+            var token = await UserManager.GeneratePasswordResetTokenAsync(target);
+            var result = await UserManager.ResetPasswordAsync(target, token, password);
+            if (!result.Succeeded)
+            {
+                passwordError = string.Join(" ", result.Errors.Select(error => error.Description));
+                return;
+            }
+
+            await Audit.RecordAsync(
+                currentAdmin.Id,
+                currentAdmin.FullName,
+                "user.password_reset",
+                "user",
+                target.Id,
+                $"Сброшен пароль пользователя «{target.FullName}» ({target.Email ?? "без почты"}).");
+
+            passwordMessage = "Пароль изменён.";
+            if (PasswordInput.Generate)
+            {
+                generatedPassword = password;
+            }
+
+            PasswordInput = new ResetPasswordInput();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось сбросить пароль пользователя {UserId}", Id);
+            passwordError = "Не удалось сбросить пароль. Попробуйте ещё раз.";
+        }
+    }
+
+    private static HashSet<string> BuildRequestedRoles(UserEditInput input)
+    {
+        var roles = new HashSet<string>();
+
+        if (input.IsStudent)
+        {
+            roles.Add(ApplicationRoles.Student);
+        }
+
+        if (input.IsTeacher)
+        {
+            roles.Add(ApplicationRoles.Teacher);
+        }
+
+        if (input.IsAdmin)
+        {
+            roles.Add(ApplicationRoles.Administrator);
+        }
+
+        return roles;
+    }
+
+    private static int RoleOrder(string role) => role switch
+    {
+        ApplicationRoles.Administrator => 0,
+        ApplicationRoles.Teacher => 1,
+        ApplicationRoles.Student => 2,
+        _ => 3
+    };
+
+    private static string RoleTone(string role) => role switch
+    {
+        ApplicationRoles.Administrator => "tone-brand",
+        ApplicationRoles.Teacher => "tone-sky",
+        ApplicationRoles.Student => "tone-mint",
+        _ => "tone-slate"
+    };
+
+    private static string Initial(string? name)
+    {
+        var source = string.IsNullOrWhiteSpace(name) ? "?" : name.Trim();
+        return char.ToUpperInvariant(source[0]).ToString();
+    }
+
+    private sealed record GroupOption(int Id, string Name);
+
+    private sealed record DeleteDependencies(int Sections, int Posts, int Tasks, int Videos, int Submissions);
+
+    private sealed class DeleteUserInput;
+
+    private sealed class ResetPasswordInput
+    {
+        public string? NewPassword { get; set; }
+        public bool Generate { get; set; }
+    }
+
+    private sealed class UserEditInput
+    {
+        public int GroupId { get; set; }
+
+        public bool IsStudent { get; set; }
+
+        public bool IsTeacher { get; set; }
+
+        public bool IsAdmin { get; set; }
+    }
+}

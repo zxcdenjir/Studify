@@ -1,0 +1,1194 @@
+@page "/"
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserScopeService UserScope
+@inject SystemInfoService SystemInfo
+@inject UserManager<ApplicationUser> UserManager
+@inject SystemSettingsService SettingsService
+@inject ILogger<Home> Logger
+@inject TerminologyService T
+
+<PageTitle>Studify</PageTitle>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем главную"/>
+}
+else if (loadFailed)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Не удалось загрузить данные</h3>
+        <p>Сервер не ответил. Обновите страницу и попробуйте ещё раз.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="/">Повторить</a>
+    </div>
+}
+else if (scope.UserId is null)
+{
+    <div class="landing-page">
+        <section class="landing">
+            <div class="landing-copy">
+                <h1>Учебный процесс <span>в одном месте</span></h1>
+                <p class="landing-lead">
+                    @T.S("Предметы, темы с теорией, видеоролики, задания и проверка работ — в едином пространстве для студентов и преподавателей.")
+                </p>
+                <div class="landing-actions">
+                    <a class="btn btn-primary btn-lg" href="Account/Login">Войти</a>
+                    @if (registrationMode != RegistrationMode.Closed)
+                    {
+                        <a class="btn btn-ghost btn-lg" href="Account/Register">
+                            @(registrationMode == RegistrationMode.InviteOnly ? "Регистрация по коду" : "Регистрация")
+                        </a>
+                    }
+                </div>
+                <ul class="landing-points">
+                    <li><Icon Name="book" Class="icon-sm"/> Теория по шагам</li>
+                    <li><Icon Name="tasks" Class="icon-sm"/> Задания с дедлайнами</li>
+                    <li><Icon Name="chart" Class="icon-sm"/> Оценки и журнал</li>
+                </ul>
+            </div>
+
+            <div class="landing-visual" data-parallax aria-hidden="true">
+                <span class="hero-glow"></span>
+                <span class="hero-ring hero-ring-1"></span>
+                <span class="hero-ring hero-ring-2"></span>
+                <span class="hero-ring hero-ring-3"></span>
+
+                <div class="hero-core-wrap">
+                    <div class="hero-core">
+                        <span class="hero-core-mark"><Icon Name="cap" Class="icon-lg"/></span>
+                        <strong>Studify</strong>
+                    </div>
+                </div>
+
+                <div class="hero-card hero-card-1">
+                    <span class="hero-card-icon"><Icon Name="book" Class="icon-sm"/></span>
+                    <span class="hero-card-text">
+                        <strong>Тема</strong>
+                        <small>теория и шаги</small>
+                    </span>
+                </div>
+                <div class="hero-card hero-card-2">
+                    <span class="hero-card-icon tone-mint"><Icon Name="tasks" Class="icon-sm"/></span>
+                    <span class="hero-card-text">
+                        <strong>Задание</strong>
+                        <small>сдать файл</small>
+                    </span>
+                </div>
+                <div class="hero-card hero-card-3">
+                    <span class="hero-card-icon tone-amber"><Icon Name="check" Class="icon-sm"/></span>
+                    <span class="hero-card-text">
+                        <strong>Проверка</strong>
+                        <small>оценка и отзыв</small>
+                    </span>
+                </div>
+                <div class="hero-card hero-card-4">
+                    <span class="hero-card-icon"><Icon Name="award" Class="icon-sm"/></span>
+                    <span class="hero-card-text">
+                        <strong>Оценка</strong>
+                        <small>80 из 100</small>
+                    </span>
+                </div>
+
+                <span class="hero-particle hero-particle-1"></span>
+                <span class="hero-particle hero-particle-2"></span>
+                <span class="hero-particle hero-particle-3"></span>
+                <span class="hero-particle hero-particle-4"></span>
+                <span class="hero-particle hero-particle-5"></span>
+            </div>
+        </section>
+
+        <section class="landing-features" aria-label="Возможности Studify">
+            <article class="landing-feature surface">
+                <span class="landing-feature-icon"><Icon Name="book"/></span>
+                <span class="landing-feature-number">01</span>
+                <h2>Теория и материалы</h2>
+                <p>Темы по предметам, пошаговая теория с изображениями и видеоролики — всё собрано по разделам.</p>
+            </article>
+            <article class="landing-feature surface">
+                <span class="landing-feature-icon tone-mint"><Icon Name="tasks"/></span>
+                <span class="landing-feature-number">02</span>
+                <h2>Задания и практика</h2>
+                <p>@T.S("Сдавайте работы файлами, следите за дедлайнами и получайте комментарии преподавателя после проверки.")</p>
+            </article>
+            <article class="landing-feature surface">
+                <span class="landing-feature-icon tone-amber"><Icon Name="chart"/></span>
+                <span class="landing-feature-number">03</span>
+                <h2>Прогресс и оценки</h2>
+                <p>Электронный журнал, средний балл и история попыток показывают, как меняется результат учёбы.</p>
+            </article>
+        </section>
+    </div>
+}
+else if (scope.IsAdmin)
+{
+    <section class="page-head">
+        <div>
+            <span class="eyebrow"><span class="eyebrow-dot"></span>Администрирование · @todayLabel</span>
+            <h1 class="page-title">Обзор</h1>
+            <p class="page-lead">Ключевые показатели и быстрые переходы.</p>
+        </div>
+    </section>
+
+    <div class="home-quick-grid">
+        <a class="home-quick surface" href="users">
+            <span class="home-quick-icon"><Icon Name="users"/></span>
+            <strong>Пользователи</strong>
+            <small>@T.S("роли, группы и удаление")</small>
+        </a>
+        <a class="home-quick surface" href="settings">
+            <span class="home-quick-icon"><Icon Name="settings"/></span>
+            <strong>Настройки</strong>
+            <small>лимиты загрузок</small>
+        </a>
+        <a class="home-quick surface" href="sections">
+            <span class="home-quick-icon"><Icon Name="grid"/></span>
+            <strong>Предметы</strong>
+            <small>видимость и владельцы</small>
+        </a>
+        <a class="home-quick surface" href="review">
+            <span class="home-quick-icon"><Icon Name="check"/></span>
+            <strong>Проверка работ</strong>
+            <small>очередь и оценки</small>
+        </a>
+    </div>
+
+    <div class="home-columns">
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>Требует внимания</h2>
+            </div>
+
+            @if (attentionItems.Count == 0)
+            {
+                <div class="empty-state home-sections-empty">
+                    <Icon Name="check"/>
+                    <h3>Всё в порядке</h3>
+                    <p>Проблемных записей не найдено.</p>
+                </div>
+            }
+            else
+            {
+                <ul class="attention-list">
+                    @foreach (var item in attentionItems)
+                    {
+                        <li class="attention-row">
+                            <span class="attention-icon @item.Tone"><Icon Name="@item.Icon" Class="icon-sm"/></span>
+                            <span class="attention-text">
+                                <strong>@T.S(item.Title)</strong>
+                                <small>@T.S(item.Hint)</small>
+                            </span>
+                            <a class="attention-link" href="@item.Href">Открыть</a>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>Состояние системы</h2>
+                <a href="cabinet">Подробнее <Icon Name="arrow-right" Class="icon-sm"/></a>
+            </div>
+
+            @if (systemInfo is null)
+            {
+                <p class="home-muted">Технические сведения временно недоступны.</p>
+            }
+            else
+            {
+                <div class="system-compact">
+                    <div class="system-compact-row">
+                        <div class="system-compact-head">
+                            <span>Диск</span>
+                            <strong>@systemInfo.DiskUsedPercent% · свободно @SizeLabel(systemInfo.DiskFreeBytes)</strong>
+                        </div>
+                        <div class="progress-slim" role="progressbar" aria-valuenow="@systemInfo.DiskUsedPercent" aria-valuemin="0" aria-valuemax="100" aria-label="Занято на диске">
+                            <span style="width: @(systemInfo.DiskUsedPercent)%"></span>
+                        </div>
+                    </div>
+                    <div class="system-compact-row">
+                        <div class="system-compact-head">
+                            <span>Память</span>
+                            <strong>@systemInfo.MemoryLoadPercent% · процесс @SizeLabel(systemInfo.WorkingSetBytes)</strong>
+                        </div>
+                        <div class="progress-slim" role="progressbar" aria-valuenow="@systemInfo.MemoryLoadPercent" aria-valuemin="0" aria-valuemax="100" aria-label="Занято памяти">
+                            <span style="width: @(systemInfo.MemoryLoadPercent)%"></span>
+                        </div>
+                    </div>
+                    <div class="system-compact-row system-compact-db">
+                        <span>База данных</span>
+                        <span class="chip @(systemInfo.DatabaseAvailable ? "tone-mint" : "tone-rose")">
+                            <span class="dot"></span>
+                            @(systemInfo.DatabaseAvailable
+                                ? systemInfo.DatabaseLatencyMs is { } ms ? $"доступна · {ms.ToString("0.#", Ru)} мс" : "доступна"
+                                : "недоступна")
+                        </span>
+                    </div>
+                    <div class="system-compact-row system-compact-db">
+                        <span>Приложение</span>
+                        <strong>v@(systemInfo.AppVersion) · .NET @systemInfo.NetVersion</strong>
+                    </div>
+                </div>
+            }
+        </section>
+    </div>
+}
+else if (scope.IsTeacher)
+{
+    <section class="page-head">
+        <div>
+            <span class="eyebrow"><span class="eyebrow-dot"></span>Преподавание · @todayLabel</span>
+            <h1 class="page-title">Рабочий стол</h1>
+            <p class="page-lead">@teacherLead</p>
+        </div>
+        <div class="page-actions">
+            <a class="btn btn-ghost" href="review">
+                <Icon Name="check" Class="icon-sm"/> Проверка работ
+            </a>
+            <a class="btn btn-ghost" href="sections">
+                <Icon Name="grid" Class="icon-sm"/> Мои предметы
+            </a>
+        </div>
+    </section>
+
+    <dl class="stat-grid">
+        <div class="stat">
+            <dt>На проверке</dt>
+            <dd>@pendingCount</dd>
+        </div>
+        <div class="stat">
+            <dt>Проверено за 30 дней</dt>
+            <dd>@reviewedLast30Count</dd>
+        </div>
+        <div class="stat">
+            <dt>Средний балл</dt>
+            <dd>
+                @(teacherAverage is { } avg ? avg.Percent.ToString("0", Ru) : "—")
+                @if (teacherAverage is not null)
+                {
+                    <small>%</small>
+                    <span class="stat-note">@AverageScoreLabel(teacherAverage)</span>
+                }
+            </dd>
+        </div>
+        <div class="stat">
+            <dt>@T.S("Студентов")</dt>
+            <dd>@teacherStudentsCount</dd>
+        </div>
+    </dl>
+
+    <div class="home-columns">
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>Очередь на проверку</h2>
+                <a href="review">Перейти к проверке <Icon Name="arrow-right" Class="icon-sm"/></a>
+            </div>
+
+            @if (pendingCount == 0)
+            {
+                <div class="empty-state home-sections-empty">
+                    <Icon Name="check"/>
+                    <h3>Работ на проверке нет</h3>
+                    <p>@T.S("Новые сдачи появятся здесь сразу после отправки студентами.")</p>
+                </div>
+            }
+            else
+            {
+                <ul class="queue-list">
+                    @foreach (var row in pendingPreview)
+                    {
+                        <li class="queue-row">
+                            <span class="avatar avatar-sm">@Initial(row.StudentName)</span>
+                            <span class="queue-text">
+                                <strong>@row.TaskTitle</strong>
+                                <small>@row.StudentName · @row.GroupName · @SubmittedShort(row.SubmittedAt)</small>
+                            </span>
+                            @if (row.IsAfterRevision)
+                            {
+                                <span class="chip tone-brand"><span class="dot"></span>После доработки</span>
+                            }
+                            <a class="btn btn-ghost btn-sm queue-action" href="review/@row.Id">Проверить</a>
+                        </li>
+                    }
+                </ul>
+
+                @if (pendingCount > pendingPreview.Count)
+                {
+                    <p class="home-more">
+                        Ещё работ в очереди: @(pendingCount - pendingPreview.Count).
+                        <a href="review">Открыть всю очередь</a>
+                    </p>
+                }
+            }
+        </section>
+
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>Мои предметы</h2>
+                <a href="sections">Управление <Icon Name="arrow-right" Class="icon-sm"/></a>
+            </div>
+
+            @if (subjects.Count == 0)
+            {
+                <div class="empty-state home-sections-empty">
+                    <Icon Name="grid"/>
+                    <h3>Предметов пока нет</h3>
+                    <p>@T.S("Создайте предмет, назначьте видимость по группам и добавьте темы.")</p>
+                    <a class="btn btn-primary btn-sm mt-2" href="sections/new">Новый предмет</a>
+                </div>
+            }
+            else
+            {
+                <ul class="home-subject-list">
+                    @foreach (var subject in subjects)
+                    {
+                        <li>
+                            <a class="home-subject-row" href="posts?section=@subject.Id">
+                                <span class="home-subject-icon"><Icon Name="@SectionIcons.Resolve(subject.Icon)" Class="icon-sm"/></span>
+                                <span class="home-subject-main">
+                                    <strong>@subject.Title</strong>
+                                    <small>@Plural(subject.TopicCount, "тема", "темы", "тем") · @Plural(subject.VideoCount, "видео", "видео", "видео")</small>
+                                </span>
+                                <span class="chip @(subject.VisibleToAllGroups ? "tone-mint" : "tone-amber")">
+                                    <span class="dot"></span>@VisibilityLabel(subject)
+                                </span>
+                            </a>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+    </div>
+
+    <section class="surface surface-pad home-tasks">
+        <div class="section-head">
+            <h2>Мои задания</h2>
+            <a href="tasks/manage">Управление заданиями <Icon Name="arrow-right" Class="icon-sm"/></a>
+        </div>
+
+        @if (teacherTasks.Count == 0)
+        {
+            <div class="empty-state home-sections-empty">
+                <Icon Name="tasks"/>
+                <h3>Заданий пока нет</h3>
+                <p>@T.S("Создайте задание или практическую работу и назначьте её группам.")</p>
+                <a class="btn btn-primary btn-sm mt-2" href="tasks/new">Создать работу</a>
+            </div>
+        }
+        else
+        {
+            <div class="home-task-list">
+                @foreach (var task in teacherTasks)
+                {
+                    <article class="home-task-row">
+                        <div class="home-task-main">
+                            <div class="home-task-head">
+                                <span class="chip @(task.Kind == CourseTaskKind.PracticalWork ? "tone-brand" : "chip-plain")">@KindLabel(task.Kind)</span>
+                                <strong>@task.Title</strong>
+                            </div>
+                            <div class="home-task-meta">
+                                <span class="task-meta"><Icon Name="award" Class="icon-sm"/> до @task.MaxScore баллов</span>
+                                <span class="task-meta"><Icon Name="users" Class="icon-sm"/> @T.S($"групп: {task.GroupsCount}")</span>
+                                @if (task.PostId is int postId)
+                                {
+                                    <a class="task-meta task-post-link" href="posts/@postId"><Icon Name="post" Class="icon-sm"/> @(task.PostTitle ?? "Тема")</a>
+                                }
+                            </div>
+                        </div>
+                        <div class="home-task-side">
+                            <span class="chip @(task.PendingCount > 0 ? "tone-amber" : "tone-slate")">
+                                <span class="dot"></span>@(task.PendingCount > 0 ? $"на проверке: {task.PendingCount}" : "нет работ на проверке")
+                            </span>
+                            <a class="btn btn-ghost btn-sm" href="review?task=@task.Id">Проверка <Icon Name="arrow-right" Class="icon-sm"/></a>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+}
+else
+{
+    <section class="page-head">
+        <div>
+            <span class="eyebrow"><span class="eyebrow-dot"></span>@(string.IsNullOrWhiteSpace(scope.GroupName) ? T.S("Группа не назначена") : scope.GroupName) · @todayLabel</span>
+            <h1 class="page-title">Моя учёба</h1>
+            <p class="page-lead">@heroLead</p>
+        </div>
+        <div class="page-actions">
+            <a class="btn btn-ghost" href="tasks">
+                Все задания <Icon Name="arrow-right" Class="icon-sm"/>
+            </a>
+        </div>
+    </section>
+
+    @if (string.IsNullOrWhiteSpace(scope.GroupName))
+    {
+        <div class="alert alert-warning" role="status">
+            @T.S("Группа не назначена — задания появятся после того, как администратор укажет вашу группу. Материалы доступных предметов уже открыты.")
+        </div>
+    }
+
+    @if (nextTask is { } next)
+    {
+        var nextSubmission = SubmissionOf(next.Id);
+        <section class="next-step">
+            <span class="next-step-icon"><Icon Name="pen" Class="icon-lg"/></span>
+            <div class="next-step-copy">
+                <span class="next-step-label">@(next.Deadline is null ? "Открытое задание" : "Ближайший дедлайн")</span>
+                <h2>@next.Title</h2>
+                <p>
+                    @(string.IsNullOrWhiteSpace(next.Description)
+                        ? "Откройте задание, чтобы посмотреть условия."
+                        : next.Description)
+                </p>
+                <div class="next-step-meta">
+                    <span class="next-step-chip">@KindLabel(next.Kind)</span>
+                    <span class="next-step-chip">до @next.MaxScore баллов</span>
+                    @if (next.Deadline is { } nextDeadline)
+                    {
+                        <span class="next-step-chip">до @nextDeadline.ToLocalTime().ToString("d MMMM, HH:mm", Ru)</span>
+                    }
+                    @if (nextSubmission is not null)
+                    {
+                        <span class="next-step-chip">@SubmissionLabel(nextSubmission.Status)</span>
+                    }
+                    @if (nextSubmission?.IsAfterRevision == true)
+                    {
+                        <span class="next-step-chip">После доработки</span>
+                    }
+                </div>
+            </div>
+            <div class="next-step-side">
+                <a class="btn btn-primary" href="tasks/@next.Id/submit">
+                    @(nextSubmission is null ? "Перейти к заданию" : "Отправить повторно")
+                </a>
+            </div>
+        </section>
+    }
+
+    <dl class="stat-grid">
+        <div class="stat">
+            <dt>К выполнению</dt>
+            <dd>@availableCount <small>из @studentTasks.Count</small></dd>
+        </div>
+        <div class="stat">
+            <dt>На проверке</dt>
+            <dd>@onReviewCount</dd>
+        </div>
+        <div class="stat">
+            <dt>Средний балл</dt>
+            <dd>
+                @(studentAverage is { } avg ? avg.Percent.ToString("0", Ru) : "—")
+                @if (studentAverage is not null)
+                {
+                    <small>%</small>
+                    <span class="stat-note">@AverageScoreLabel(studentAverage)</span>
+                }
+            </dd>
+        </div>
+        <div class="stat">
+            <dt>До дедлайна</dt>
+            <dd>
+                @(daysToNearest is { } days ? days : "—")
+                @if (daysToNearest is { } nearestDays)
+                {
+                    <small>@PluralDays(nearestDays)</small>
+                }
+            </dd>
+        </div>
+    </dl>
+
+    <div class="home-columns">
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>Ближайшие дедлайны</h2>
+                <a href="tasks">Все задания <Icon Name="arrow-right" Class="icon-sm"/></a>
+            </div>
+
+            @if (upcomingDeadlines.Count == 0)
+            {
+                <div class="empty-state home-sections-empty">
+                    <Icon Name="check"/>
+                    <h3>Ближайших дедлайнов нет</h3>
+                    <p>Открытых заданий для выполнения с будущим сроком нет.</p>
+                </div>
+            }
+            else
+            {
+                <ul class="ledger">
+                    @foreach (var deadline in upcomingDeadlines)
+                    {
+                        var local = deadline.Deadline!.Value.ToLocalTime();
+                        var submission = SubmissionOf(deadline.Id);
+                        <li class="ledger-row">
+                            <span class="ledger-date">
+                                <strong>@local.ToString("d MMM", Ru)</strong>
+                                <span>@local.ToString("dddd", Ru)</span>
+                            </span>
+                            <div class="ledger-main">
+                                <div>
+                                    <strong>@deadline.Title</strong>
+                                    <small>@RemainingLabel(deadline.Deadline.Value) · до @deadline.MaxScore баллов</small>
+                                </div>
+                                <a class="ledger-action" href="tasks/@deadline.Id/submit">
+                                    @(submission is null ? "Открыть" : "Отправить повторно")
+                                </a>
+                            </div>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+
+        <section class="surface surface-pad">
+            <div class="section-head">
+                <h2>Предметы</h2>
+                <a href="posts">Все предметы <Icon Name="arrow-right" Class="icon-sm"/></a>
+            </div>
+
+            @if (subjects.Count == 0)
+            {
+                <div class="empty-state home-sections-empty">
+                    <Icon Name="grid"/>
+                    <h3>Предметов пока нет</h3>
+                    <p>Доступные предметы появятся здесь.</p>
+                </div>
+            }
+            else
+            {
+                <div class="home-subject-grid">
+                    @foreach (var subject in subjects)
+                    {
+                        <a class="home-subject-card" href="posts?section=@subject.Id">
+                            <span class="home-subject-icon"><Icon Name="@SectionIcons.Resolve(subject.Icon)" Class="icon-sm"/></span>
+                            <span class="home-subject-text">
+                                <strong>@subject.Title</strong>
+                                <small>@Plural(subject.TopicCount, "тема", "темы", "тем") · @Plural(subject.VideoCount, "видео", "видео", "видео")</small>
+                            </span>
+                            <Icon Name="arrow-right" Class="icon-sm home-subject-arrow"/>
+                        </a>
+                    }
+                </div>
+            }
+        </section>
+    </div>
+
+    @if (latestVideos.Count > 0)
+    {
+        <section class="surface surface-pad home-videos">
+            <div class="section-head">
+                <h2>Видеоролики</h2>
+                <a href="videos">Все видеоролики <Icon Name="arrow-right" Class="icon-sm"/></a>
+            </div>
+
+            <ul class="home-video-list">
+                @foreach (var video in latestVideos)
+                {
+                    <li>
+                        <a class="home-video-link" href="videos/@video.Id">
+                            <span class="home-video-icon"><Icon Name="video" Class="icon-sm"/></span>
+                            <span class="home-video-text">
+                                <strong>@video.Title</strong>
+                                <small>@video.Section?.Title · @video.UploadedAt.ToLocalTime().ToString("d MMMM", Ru)</small>
+                            </span>
+                            <Icon Name="arrow-right" Class="icon-sm home-video-arrow"/>
+                        </a>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    private UserScope scope = Studify.Services.UserScope.Anonymous;
+    private bool isLoading = true;
+    private bool loadFailed;
+    private RegistrationMode registrationMode = RegistrationMode.Open;
+    private string todayLabel = "";
+
+    // Общие
+    private List<SubjectCard> subjects = [];
+    private List<Video> latestVideos = [];
+
+    // Студент
+    private List<StudentTaskRow> studentTasks = [];
+    private readonly Dictionary<int, StudentSubmissionRow> studentSubmissions = [];
+    private StudentTaskRow? nextTask;
+    private string heroLead = "";
+    private int availableCount;
+    private int onReviewCount;
+    private StudentAverage? studentAverage;
+    private int? daysToNearest;
+
+    // Преподаватель
+    private List<TeacherTaskRow> teacherTasks = [];
+    private List<TeacherAttemptRow> pendingRows = [];
+    private string teacherLead = "";
+    private int pendingCount;
+    private int reviewedLast30Count;
+    private StudentAverage? teacherAverage;
+    private int teacherStudentsCount;
+
+    // Администратор
+    private List<AttentionItem> attentionItems = [];
+    private SystemInfo? systemInfo;
+
+    private List<StudentTaskRow> upcomingDeadlines => studentTasks
+        .Where(task => IsAvailable(task) && task.Deadline is { } deadline && deadline > DateTimeOffset.UtcNow)
+        .OrderBy(task => task.Deadline)
+        .Take(3)
+        .ToList();
+
+    private List<TeacherAttemptRow> pendingPreview => pendingRows
+        .OrderBy(row => row.SubmittedAt)
+        .ThenBy(row => row.Id)
+        .Take(3)
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            todayLabel = DateTimeOffset.Now.ToString("dddd, d MMMM", Ru);
+            scope = await UserScope.GetAsync();
+
+            if (scope.UserId is null)
+            {
+                var settings = await SettingsService.GetAsync();
+                registrationMode = settings.RegistrationMode;
+                return;
+            }
+
+            if (scope.IsAdmin)
+            {
+                await LoadAdminAsync();
+            }
+            else if (scope.IsTeacher)
+            {
+                await LoadTeacherAsync();
+            }
+            else
+            {
+                await LoadStudentAsync();
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить главную страницу");
+            loadFailed = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task<List<SubjectCard>> LoadSubjectsAsync()
+    {
+        var sectionsQuery = DbContext.Sections.AsNoTracking().VisibleSections(scope);
+
+        var ordered = sectionsQuery
+            .OrderBy(section => section.SortOrder)
+            .ThenBy(section => section.Id);
+
+        if (scope.IsAdmin)
+        {
+            return await ordered
+                .Select(section => new SubjectCard(
+                    section.Id,
+                    section.Title,
+                    section.Description,
+                    section.Icon,
+                    section.VisibleToAllGroups,
+                    section.GroupVisibility.Count,
+                    section.Posts.Count(),
+                    section.Videos.Count()))
+                .ToListAsync();
+        }
+
+        if (scope.IsTeacher)
+        {
+            var teacherId = scope.UserId;
+            return await ordered
+                .Select(section => new SubjectCard(
+                    section.Id,
+                    section.Title,
+                    section.Description,
+                    section.Icon,
+                    section.VisibleToAllGroups,
+                    section.GroupVisibility.Count,
+                    section.Posts.Count(post => post.AuthorId == teacherId),
+                    section.Videos.Count(video => video.AuthorId == teacherId)))
+                .ToListAsync();
+        }
+
+        return await ordered
+            .Select(section => new SubjectCard(
+                section.Id,
+                section.Title,
+                section.Description,
+                section.Icon,
+                section.VisibleToAllGroups,
+                section.GroupVisibility.Count,
+                section.Posts.Count(post => post.Status == PostStatus.Published),
+                section.Videos.Count()))
+            .ToListAsync();
+    }
+
+    private async Task LoadStudentAsync()
+    {
+        subjects = await LoadSubjectsAsync();
+        latestVideos = await DbContext.Videos
+            .AsNoTracking()
+            .Include(video => video.Section)
+            .VisibleVideos(scope)
+            .OrderByDescending(video => video.UploadedAt)
+            .ThenByDescending(video => video.Id)
+            .Take(3)
+            .ToListAsync();
+
+        if (scope.GroupId is null)
+        {
+            heroLead = T.S("Группа не назначена — задания появятся после того, как администратор укажет вашу группу.");
+            return;
+        }
+
+        studentTasks = await DbContext.TaskGroups
+            .AsNoTracking()
+            .StudentTaskGroups(scope)
+            .OrderBy(link => link.CourseTask!.Title)
+            .Select(link => new StudentTaskRow(
+                link.CourseTask!.Id,
+                link.CourseTask.Title,
+                link.CourseTask.Description,
+                link.CourseTask.Kind,
+                link.CourseTask.MaxScore,
+                link.CourseTask.Teacher != null
+                    ? link.CourseTask.Teacher.FullName
+                    : T.S("Преподаватель не указан"),
+                link.IsOpen,
+                link.Deadline,
+                link.CourseTask.PostId,
+                link.CourseTask.Post != null ? link.CourseTask.Post.Title : null))
+            .ToListAsync();
+
+        if (studentTasks.Count > 0)
+        {
+            var taskIds = studentTasks.Select(task => task.Id).ToList();
+            var studentId = scope.UserId;
+
+            var submissions = await DbContext.TaskSubmissions
+                .AsNoTracking()
+                .Where(submission => submission.StudentId == studentId && taskIds.Contains(submission.TaskId))
+                .OrderByDescending(submission => submission.SubmittedAt)
+                .ThenByDescending(submission => submission.Id)
+                .Select(submission => new StudentSubmissionRow(
+                    submission.TaskId,
+                    submission.Status,
+                    submission.IsAfterRevision,
+                    submission.Score,
+                    submission.CourseTask!.MaxScore))
+                .ToListAsync();
+
+            // Список упорядочен по убыванию даты, поэтому первая строка задания — последняя попытка.
+            foreach (var submission in submissions)
+            {
+                studentSubmissions.TryAdd(submission.TaskId, submission);
+            }
+        }
+
+        availableCount = studentTasks.Count(IsAvailable);
+        onReviewCount = studentSubmissions.Values.Count(submission => submission.Status == SubmissionStatus.Submitted);
+
+        var reviewed = studentSubmissions.Values
+            .Where(submission => submission.Status == SubmissionStatus.Reviewed
+                && submission.Score is not null
+                && submission.MaxScore > 0)
+            .ToList();
+
+        if (reviewed.Count > 0)
+        {
+            var percent = reviewed.Average(submission => submission.Score!.Value * 100.0 / submission.MaxScore);
+            var score = reviewed.Average(submission => (double)submission.Score!.Value);
+            var max = reviewed.Average(submission => (double)submission.MaxScore);
+            studentAverage = new StudentAverage(percent, score, max);
+        }
+
+        var availableTasks = studentTasks.Where(IsAvailable).ToList();
+        nextTask = availableTasks
+            .OrderBy(task => task.Deadline is null)
+            .ThenBy(task => task.Deadline)
+            .FirstOrDefault();
+
+        if (nextTask?.Deadline is { } nearestDeadline && nearestDeadline > DateTimeOffset.UtcNow)
+        {
+            daysToNearest = Math.Max(0, (nearestDeadline.ToLocalTime().Date - DateTimeOffset.Now.Date).Days);
+        }
+
+        if (nextTask is { Deadline: { } nextDeadline } next)
+        {
+            heroLead = $"Ближайший дедлайн — {nextDeadline.ToLocalTime().ToString("d MMMM, HH:mm", Ru)}. {next.Title}.";
+        }
+        else if (nextTask is not null)
+        {
+            heroLead = $"К выполнению: {availableCount}. Ближайший дедлайн не назначен.";
+        }
+        else if (studentTasks.Count == 0)
+        {
+            heroLead = "Заданий пока нет.";
+        }
+        else
+        {
+            heroLead = "Сейчас нет заданий, которые нужно выполнить.";
+        }
+    }
+
+    private async Task LoadTeacherAsync()
+    {
+        subjects = await LoadSubjectsAsync();
+        latestVideos = await DbContext.Videos
+            .AsNoTracking()
+            .Include(video => video.Section)
+            .VisibleVideos(scope)
+            .OrderByDescending(video => video.UploadedAt)
+            .ThenByDescending(video => video.Id)
+            .Take(3)
+            .ToListAsync();
+
+        var teacherId = scope.UserId;
+
+        teacherTasks = await DbContext.CourseTasks
+            .AsNoTracking()
+            .ManagedTasks(scope)
+            .OrderByDescending(task => task.Id)
+            .Select(task => new TeacherTaskRow(
+                task.Id,
+                task.Title,
+                task.Kind,
+                task.MaxScore,
+                task.PostId,
+                task.Post != null ? task.Post.Title : null,
+                task.TaskGroups.Count,
+                task.Submissions.Count(submission => submission.Status == SubmissionStatus.Submitted)))
+            .ToListAsync();
+
+        var attempts = await DbContext.TaskSubmissions
+            .AsNoTracking()
+            .Where(submission => submission.CourseTask!.TeacherId == teacherId)
+            .OrderByDescending(submission => submission.SubmittedAt)
+            .ThenByDescending(submission => submission.Id)
+            .Select(submission => new TeacherAttemptRow(
+                submission.Id,
+                submission.TaskId,
+                submission.CourseTask!.Title,
+                submission.CourseTask.Kind,
+                submission.StudentId,
+                submission.Student != null ? submission.Student.FullName : T.S("Студент"),
+                submission.Student != null && submission.Student.Group != null
+                    ? submission.Student.Group.Name
+                    : T.S("Без группы"),
+                submission.SubmittedAt,
+                submission.ReviewedAt,
+                submission.Status,
+                submission.IsAfterRevision,
+                submission.Score,
+                submission.CourseTask.MaxScore))
+            .ToListAsync();
+
+        // Первая попытка в группе — последняя для пары «задание + студент».
+        var latestAttempts = attempts
+            .GroupBy(row => (row.TaskId, row.StudentId))
+            .Select(group => group.First())
+            .ToList();
+
+        pendingRows = latestAttempts
+            .Where(row => row.Status == SubmissionStatus.Submitted)
+            .ToList();
+        pendingCount = pendingRows.Count;
+
+        reviewedLast30Count = attempts.Count(row => row.Status == SubmissionStatus.Reviewed
+            && row.ReviewedAt is { } reviewedAt
+            && reviewedAt >= DateTimeOffset.UtcNow.AddDays(-30));
+
+        var reviewed = latestAttempts
+            .Where(row => row.Status == SubmissionStatus.Reviewed && row.Score is not null && row.MaxScore > 0)
+            .ToList();
+
+        if (reviewed.Count > 0)
+        {
+            var percent = reviewed.Average(row => row.Score!.Value * 100.0 / row.MaxScore);
+            var score = reviewed.Average(row => (double)row.Score!.Value);
+            var max = reviewed.Average(row => (double)row.MaxScore);
+            teacherAverage = new StudentAverage(percent, score, max);
+        }
+
+        var groupIds = await DbContext.TaskGroups
+            .AsNoTracking()
+            .Where(link => link.CourseTask!.TeacherId == teacherId)
+            .Select(link => link.GroupId)
+            .Distinct()
+            .ToListAsync();
+
+        if (groupIds.Count == 0)
+        {
+            teacherStudentsCount = 0;
+        }
+        else
+        {
+            var students = await UserManager.GetUsersInRoleAsync(ApplicationRoles.Student);
+            var assignedGroups = groupIds.ToHashSet();
+            teacherStudentsCount = students.Count(student => student.GroupId is int groupId && assignedGroups.Contains(groupId));
+        }
+
+        teacherLead = pendingCount > 0
+            ? $"Работ на проверке: {pendingCount}. Предметов: {subjects.Count}, заданий: {teacherTasks.Count}."
+            : $"Работ на проверке нет. Предметов: {subjects.Count}, заданий: {teacherTasks.Count}.";
+    }
+
+    private async Task LoadAdminAsync()
+    {
+        var students = await UserManager.GetUsersInRoleAsync(ApplicationRoles.Student);
+        var studentsWithoutGroup = students.Count(student => student.GroupId is null);
+        var subjectsWithoutGroups = await DbContext.Sections
+            .AsNoTracking()
+            .CountAsync(section => !section.VisibleToAllGroups && !section.GroupVisibility.Any());
+        var tasksWithoutGroups = await DbContext.CourseTasks
+            .AsNoTracking()
+            .CountAsync(task => !task.TaskGroups.Any());
+        var emptySubjects = await DbContext.Sections
+            .AsNoTracking()
+            .CountAsync(section => !section.Posts.Any());
+        var pendingWorks = await DbContext.TaskSubmissions
+            .AsNoTracking()
+            .CountAsync(submission => submission.Status == SubmissionStatus.Submitted);
+
+        attentionItems = [];
+
+        if (pendingWorks > 0)
+        {
+            attentionItems.Add(new AttentionItem(
+                "check",
+                "tone-amber",
+                "Работы на проверке",
+                $"Ожидают проверки: {pendingWorks}",
+                "review"));
+        }
+
+        if (studentsWithoutGroup > 0)
+        {
+            attentionItems.Add(new AttentionItem(
+                "users",
+                "tone-rose",
+                "Студенты без группы",
+                $"Без группы: {studentsWithoutGroup} — укажите группу в карточке пользователя",
+                "users?role=student"));
+        }
+
+        if (subjectsWithoutGroups > 0)
+        {
+            attentionItems.Add(new AttentionItem(
+                "grid",
+                "tone-amber",
+                "Предметы без видимых групп",
+                $"Ограничено по группам: {subjectsWithoutGroups}, но группы не выбраны",
+                "sections"));
+        }
+
+        if (tasksWithoutGroups > 0)
+        {
+            attentionItems.Add(new AttentionItem(
+                "tasks",
+                "tone-amber",
+                "Задания без групп",
+                $"Не назначено ни одной группе: {tasksWithoutGroups}",
+                "tasks/manage"));
+        }
+
+        if (emptySubjects > 0)
+        {
+            attentionItems.Add(new AttentionItem(
+                "post",
+                "tone-slate",
+                "Пустые предметы",
+                $"{emptySubjects} предмет. без тем",
+                "sections"));
+        }
+
+        systemInfo = await SystemInfo.GetAsync();
+    }
+
+    private StudentSubmissionRow? SubmissionOf(int taskId) => studentSubmissions.GetValueOrDefault(taskId);
+
+    private bool IsAvailable(StudentTaskRow task) => IsAvailable(task, SubmissionOf(task.Id));
+
+    private static bool IsAvailable(StudentTaskRow task, StudentSubmissionRow? submission) =>
+        task.IsOpen
+        && (task.Deadline is null || task.Deadline > DateTimeOffset.UtcNow)
+        && (submission is null || submission.Status == SubmissionStatus.NeedsRevision);
+
+    private static string AverageScoreLabel(StudentAverage? average) =>
+        average is null ? "" : $"{average.Score.ToString("0.#", Ru)} из {average.MaxScore.ToString("0.#", Ru)}";
+
+    private static string SubmissionLabel(SubmissionStatus status) => status switch
+    {
+        SubmissionStatus.Submitted => "На проверке",
+        SubmissionStatus.Reviewed => "Проверено",
+        SubmissionStatus.NeedsRevision => "На доработке",
+        _ => "Не сдано"
+    };
+
+    private static string KindLabel(CourseTaskKind kind) =>
+        kind == CourseTaskKind.PracticalWork ? "Практическая работа" : "Задание";
+
+    private string VisibilityLabel(SubjectCard subject) =>
+        T.S(subject.VisibleToAllGroups ? "Все группы" : $"Групп: {subject.GroupCount}");
+
+    private static string RemainingLabel(DateTimeOffset deadline)
+    {
+        var now = DateTimeOffset.Now;
+        if (deadline <= now)
+        {
+            return "срок вышел";
+        }
+
+        var days = (deadline.ToLocalTime().Date - now.Date).Days;
+        return days switch
+        {
+            <= 0 => "сегодня",
+            1 => "остался 1 день",
+            _ => $"осталось {days} {PluralDays(days)}"
+        };
+    }
+
+    private static string PluralDays(int days)
+    {
+        var lastTwo = days % 100;
+        if (lastTwo is >= 11 and <= 14)
+        {
+            return "дней";
+        }
+
+        return (days % 10) switch
+        {
+            1 => "день",
+            2 or 3 or 4 => "дня",
+            _ => "дней"
+        };
+    }
+
+    private static string Plural(int count, string one, string few, string many)
+    {
+        var lastTwo = count % 100;
+        if (lastTwo is >= 11 and <= 14)
+        {
+            return $"{count} {many}";
+        }
+
+        return (count % 10) switch
+        {
+            1 => $"{count} {one}",
+            2 or 3 or 4 => $"{count} {few}",
+            _ => $"{count} {many}"
+        };
+    }
+
+    private static string SubmittedShort(DateTimeOffset value) =>
+        value.ToLocalTime().ToString("d MMM, HH:mm", Ru);
+
+    private static string Initial(string? name)
+    {
+        var source = string.IsNullOrWhiteSpace(name) ? "?" : name.Trim();
+        return char.ToUpperInvariant(source[0]).ToString();
+    }
+
+    private static string SizeLabel(long bytes)
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} Б";
+        }
+
+        if (bytes < 1024 * 1024)
+        {
+            return $"{(bytes / 1024.0).ToString("0.#", Ru)} КБ";
+        }
+
+        if (bytes < 1024L * 1024 * 1024)
+        {
+            return $"{(bytes / (1024.0 * 1024.0)).ToString("0.#", Ru)} МБ";
+        }
+
+        return $"{(bytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.#", Ru)} ГБ";
+    }
+
+    private sealed record SubjectCard(
+        int Id,
+        string Title,
+        string? Description,
+        string? Icon,
+        bool VisibleToAllGroups,
+        int GroupCount,
+        int TopicCount,
+        int VideoCount);
+
+    private sealed record StudentTaskRow(
+        int Id,
+        string Title,
+        string Description,
+        CourseTaskKind Kind,
+        int MaxScore,
+        string Teacher,
+        bool IsOpen,
+        DateTimeOffset? Deadline,
+        int? PostId,
+        string? PostTitle)
+    {
+        public StudentSubmissionRow? Submission { get; init; }
+    }
+
+    private sealed record StudentSubmissionRow(
+        int TaskId,
+        SubmissionStatus Status,
+        bool IsAfterRevision,
+        int? Score,
+        int MaxScore);
+
+    private sealed record StudentAverage(double Percent, double Score, double MaxScore);
+
+    private sealed record TeacherTaskRow(
+        int Id,
+        string Title,
+        CourseTaskKind Kind,
+        int MaxScore,
+        int? PostId,
+        string? PostTitle,
+        int GroupsCount,
+        int PendingCount);
+
+    private sealed record TeacherAttemptRow(
+        int Id,
+        int TaskId,
+        string TaskTitle,
+        CourseTaskKind Kind,
+        string StudentId,
+        string StudentName,
+        string GroupName,
+        DateTimeOffset SubmittedAt,
+        DateTimeOffset? ReviewedAt,
+        SubmissionStatus Status,
+        bool IsAfterRevision,
+        int? Score,
+        int MaxScore);
+
+    private sealed record AttentionItem(string Icon, string Tone, string Title, string Hint, string Href);
+}

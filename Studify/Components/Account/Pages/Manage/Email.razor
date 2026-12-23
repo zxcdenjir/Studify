@@ -1,0 +1,100 @@
+﻿@page "/Account/Manage/Email"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using Studify.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Логин и почта — Studify</PageTitle>
+
+<h3>Логин и почта</h3>
+
+<StatusMessage Message="@message"/>
+<div class="form-narrow">
+    <EditForm Model="Input" FormName="change-email" OnValidSubmit="OnValidSubmitAsync" method="post">
+        <DataAnnotationsValidator/>
+        <ValidationSummary class="text-danger" role="alert"/>
+
+        <div class="field">
+            <label for="email" class="form-label">Текущий Email (логин)</label>
+            <input type="text" value="@email" id="email" class="form-control" disabled/>
+        </div>
+
+        <div class="field">
+            <label for="Input.NewEmail" class="form-label">Новый Email (логин)</label>
+            <InputText @bind-Value="Input.NewEmail" id="Input.NewEmail" class="form-control" autocomplete="email" aria-required="true" placeholder="Введите новый адрес почты"/>
+            <div class="form-text">Адрес сразу станет новым логином для входа. Подтверждение почты не требуется.</div>
+            <ValidationMessage For="() => Input.NewEmail" class="text-danger"/>
+        </div>
+
+        <button type="submit" class="btn btn-primary">Сохранить логин</button>
+    </EditForm>
+</div>
+
+@code {
+    private string? message;
+    private ApplicationUser? user;
+    private string? email;
+
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "change-email")]
+    private InputModel Input { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+
+        user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        email = await UserManager.GetEmailAsync(user);
+        Input.NewEmail ??= email;
+    }
+
+    private async Task OnValidSubmitAsync()
+    {
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        var newEmail = (Input.NewEmail ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(newEmail) || string.Equals(newEmail, email, StringComparison.OrdinalIgnoreCase))
+        {
+            message = "Адрес почты не изменился.";
+            return;
+        }
+
+        user.Email = newEmail;
+        user.UserName = newEmail;
+        user.EmailConfirmed = true;
+        var result = await UserManager.UpdateAsync(user);
+        if (!result.Succeeded)
+        {
+            message = $"Ошибка: {string.Join(", ", result.Errors.Select(error => error.Description))}";
+            return;
+        }
+
+        await SignInManager.RefreshSignInAsync(user);
+        email = newEmail;
+        Input.NewEmail = newEmail;
+        message = "Логин и почта сохранены.";
+    }
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "Укажите новый Email (логин).")]
+        [EmailAddress(ErrorMessage = "Укажите корректный адрес электронной почты.")]
+        [Display(Name = "Новый Email (логин)")]
+        public string? NewEmail { get; set; }
+    }
+}

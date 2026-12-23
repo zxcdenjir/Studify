@@ -1,0 +1,429 @@
+@page "/sections/new"
+@page "/sections/{Id:int}/edit"
+@attribute [Authorize]
+@rendermode InteractiveServer
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject UserScopeService UserScope
+@inject NavigationManager NavigationManager
+@inject AuditLogService Audit
+@inject TerminologyService T
+
+<PageTitle>@(Id is null ? "Новый предмет" : "Изменение предмета") — Studify</PageTitle>
+
+<section class="page-head">
+    <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span>Управление</span>
+        <h1 class="page-title">@(Id is null ? "Новый предмет" : "Изменение предмета")</h1>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="sections">
+            <span class="icon-back"><Icon Name="arrow-right" Class="icon-sm"/></span> К предметам
+        </a>
+    </div>
+</section>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем предмет"/>
+}
+else if (!isStaff)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="lock"/>
+        <h3>@T.S("Предметы доступны для управления преподавателям")</h3>
+        <p>@T.S("Студенты видят свои предметы на главной странице и в разделе «Предметы».")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="posts">К предметам</a>
+    </div>
+}
+else if (notFound)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Предмет не найден</h3>
+        <p>@T.S("Возможно, его удалили или он принадлежит другому преподавателю.")</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="sections">К предметам</a>
+    </div>
+}
+else
+{
+    <div class="section-form">
+        <EditForm Model="input" FormName="sectionEditor" OnValidSubmit="SaveAsync" class="surface surface-pad" data-unsaved-guard>
+            <DataAnnotationsValidator/>
+
+            @if (!string.IsNullOrEmpty(formError))
+            {
+                <div class="alert alert-danger mb-3" role="alert">@formError</div>
+            }
+
+            <div class="field">
+                <label class="form-label" for="SectionTitle">Название</label>
+                <InputText id="SectionTitle" class="form-control" @bind-Value="input.Title"
+                           placeholder="Например, «Математика»"/>
+                <ValidationMessage For="() => input.Title"/>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="SectionDescription">Описание</label>
+                <InputTextArea id="SectionDescription" class="form-control" rows="3"
+                               @bind-Value="input.Description"
+                               placeholder="Коротко о том, что внутри предмета"/>
+                <div class="form-text">Показывается на карточке предмета. Можно оставить пустым.</div>
+                <ValidationMessage For="() => input.Description"/>
+            </div>
+
+            @if (isAdmin)
+            {
+                <div class="field">
+                    <label class="form-label" for="SectionOwner">Владелец предмета</label>
+                    <select id="SectionOwner" class="form-select" @bind="ownerChoice">
+                        <option value="">@T.S("Выберите преподавателя")</option>
+                        @foreach (var teacher in teachers)
+                        {
+                            <option value="@teacher.Id">@teacher.FullName</option>
+                        }
+                    </select>
+                    <div class="form-text">
+                        @T.S("Преподаватель-владелец видит и редактирует предмет и его темы. Администратор видит все предметы.")
+                    </div>
+                    @if (teachers.Count == 0)
+                    {
+                        <div class="form-text text-danger">
+                            @T.S("Нет пользователей с ролью «Преподаватель» — назначьте роль в разделе «Пользователи».")
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="field">
+                    <span class="form-label">Владелец предмета</span>
+                    <div class="owner-self">
+                        <span class="chip tone-brand"><Icon Name="user" Class="icon-sm"/> @scope.DisplayName</span>
+                        <span class="form-text">Вы управляете созданным предметом.</span>
+                    </div>
+                </div>
+            }
+
+            <div class="field">
+                <span class="form-label">@T.S("Видимость для групп")</span>
+                <div class="visibility-box">
+                    <label class="form-check">
+                        <InputCheckbox class="form-check-input" @bind-Value="input.VisibleToAllGroups"/>
+                        <span class="form-check-label">@T.S("Виден всем группам")</span>
+                    </label>
+
+                    @if (input.VisibleToAllGroups)
+                    {
+                        <p class="form-text mb-0">@T.S("Предмет и его темы увидят студенты всех групп.")</p>
+                    }
+                    else
+                    {
+                        <p class="form-text mt-2 mb-2">@T.S("Отметьте группы, которым доступен предмет. Нужно выбрать хотя бы одну группу.")</p>
+                        <div class="group-choice-grid" role="group" aria-label="@T.S("Группы, которым виден предмет")">
+                            @foreach (var group in groups)
+                            {
+                                var selected = selectedGroupIds.Contains(group.Id);
+                                <button type="button"
+                                        class="@(selected ? "group-choice is-selected" : "group-choice")"
+                                        aria-pressed="@(selected ? "true" : "false")"
+                                        @onclick="() => ToggleGroup(group.Id)">
+                                    <span class="group-choice-check" aria-hidden="true">
+                                        @if (selected)
+                                        {
+                                            <Icon Name="check" Class="icon-sm"/>
+                                        }
+                                    </span>
+                                    @group.Name
+                                </button>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <div class="field">
+                <span class="form-label">Иконка</span>
+                <div class="icon-picker" role="group" aria-label="Иконка предмета">
+                    <button type="button" class="@(input.Icon is null ? "icon-option is-selected" : "icon-option")"
+                            title="Без иконки" aria-label="Без иконки" aria-pressed="@(input.Icon is null ? "true" : "false")"
+                            @onclick="() => input.Icon = null">
+                        <span class="icon-option-empty">—</span>
+                    </button>
+                    @foreach (var category in SectionIcons.Categories)
+                    {
+                        <div class="icon-category">
+                            <div class="icon-category-title">@category.Title</div>
+                            <div class="icon-category-grid">
+                                @foreach (var icon in category.Icons)
+                                {
+                                    var selected = input.Icon == icon;
+                                    <button type="button" class="@(selected ? "icon-option is-selected" : "icon-option")"
+                                            title="@SectionIcons.Label(icon)" aria-label="@SectionIcons.Label(icon)"
+                                            aria-pressed="@(selected ? "true" : "false")"
+                                            @onclick="() => input.Icon = icon">
+                                        <Icon Name="@icon" Class="icon-sm"/>
+                                        <span>@SectionIcons.Label(icon)</span>
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+                <div class="form-text">Необязательно. Без иконки покажем стандартную сетку.</div>
+            </div>
+
+            <div class="field">
+                <label class="form-label" for="SectionSortOrder">Порядок в списке</label>
+                <div class="order-field">
+                    <InputNumber id="SectionSortOrder" class="form-control"
+                                 @bind-Value="input.SortOrder" min="1" max="999"/>
+                </div>
+                <div class="form-text">1 — первый предмет. Если место занято, остальные сдвинутся.</div>
+                <ValidationMessage For="() => input.SortOrder"/>
+            </div>
+
+            <div class="section-form-actions">
+                <button type="submit" class="btn btn-primary" disabled="@isSaving">
+                    @(Id is null ? "Создать предмет" : "Сохранить")
+                </button>
+                <a class="btn btn-ghost" href="sections">Отмена</a>
+            </div>
+        </EditForm>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public int? Id { get; set; }
+
+    private SectionInput input = new();
+    private Section? section;
+    private UserScope scope = Studify.Services.UserScope.Anonymous;
+    private List<ApplicationUser> teachers = [];
+    private List<Group> groups = [];
+    private readonly HashSet<int> selectedGroupIds = [];
+    private string ownerChoice = string.Empty;
+    private bool isLoading = true;
+    private bool isStaff;
+    private bool isAdmin;
+    private bool notFound;
+    private bool isSaving;
+    private string? formError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        scope = await UserScope.GetAsync();
+        isAdmin = scope.IsAdmin;
+        isStaff = scope.IsStaff;
+
+        if (!isStaff)
+        {
+            isLoading = false;
+            return;
+        }
+
+        groups = await DbContext.Groups.AsNoTracking().OrderBy(group => group.Name).ToListAsync();
+        if (isAdmin)
+        {
+            teachers = (await UserManager.GetUsersInRoleAsync(ApplicationRoles.Teacher))
+                .OrderBy(user => user.FullName)
+                .ToList();
+        }
+
+        if (Id is int id)
+        {
+            section = await DbContext.Sections
+                .Include(item => item.GroupVisibility)
+                .Include(item => item.Owner)
+                .FirstOrDefaultAsync(item => item.Id == id);
+
+            if (section is null || !scope.CanManageSection(section))
+            {
+                notFound = true;
+                isLoading = false;
+                return;
+            }
+
+            input = new SectionInput
+            {
+                Title = section.Title,
+                Description = section.Description,
+                Icon = section.Icon,
+                SortOrder = section.SortOrder,
+                VisibleToAllGroups = section.VisibleToAllGroups
+            };
+            ownerChoice = section.OwnerId;
+            selectedGroupIds.Clear();
+            foreach (var link in section.GroupVisibility)
+            {
+                selectedGroupIds.Add(link.GroupId);
+            }
+        }
+        else
+        {
+            var visible = await DbContext.Sections.AsNoTracking().VisibleSections(scope).CountAsync();
+            input = new SectionInput
+            {
+                SortOrder = visible + 1,
+                VisibleToAllGroups = isAdmin
+            };
+            ownerChoice = string.Empty;
+        }
+
+        isLoading = false;
+    }
+
+    private void ToggleGroup(int groupId)
+    {
+        if (!selectedGroupIds.Add(groupId))
+        {
+            selectedGroupIds.Remove(groupId);
+        }
+
+        formError = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (isSaving)
+        {
+            return;
+        }
+
+        formError = null;
+        if (string.IsNullOrWhiteSpace(input.Title))
+        {
+            formError = "Укажите название предмета.";
+            return;
+        }
+
+        if (!input.VisibleToAllGroups && selectedGroupIds.Count == 0)
+        {
+            formError = T.S("Выберите хотя бы одну группу или включите видимость для всех групп.");
+            return;
+        }
+
+        string ownerId;
+        if (isAdmin)
+        {
+            if (string.IsNullOrWhiteSpace(ownerChoice) || teachers.All(teacher => teacher.Id != ownerChoice))
+            {
+                formError = T.S("Выберите преподавателя — владельца предмета.");
+                return;
+            }
+
+            ownerId = ownerChoice;
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(scope.UserId))
+            {
+                formError = "Не удалось определить пользователя. Войдите заново.";
+                return;
+            }
+
+            ownerId = scope.UserId;
+        }
+
+        isSaving = true;
+        try
+        {
+            var ordered = await DbContext.Sections
+                .VisibleSections(scope)
+                .OrderBy(item => item.SortOrder)
+                .ThenBy(item => item.Id)
+                .ToListAsync();
+
+            if (section is not null)
+            {
+                ordered.RemoveAll(item => item.Id == section.Id);
+            }
+
+            var entity = section ?? new Section();
+            if (section is null)
+            {
+                DbContext.Sections.Add(entity);
+            }
+
+            var position = Math.Clamp(input.SortOrder, 1, ordered.Count + 1);
+            entity.Title = input.Title.Trim();
+            entity.Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim();
+            entity.Icon = string.IsNullOrWhiteSpace(input.Icon) ? null : SectionIcons.Resolve(input.Icon);
+            entity.OwnerId = ownerId;
+            entity.VisibleToAllGroups = input.VisibleToAllGroups;
+
+            ordered.Insert(position - 1, entity);
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                ordered[i].SortOrder = i + 1;
+            }
+
+            if (section is not null)
+            {
+                var existing = section.GroupVisibility.ToDictionary(link => link.GroupId);
+                HashSet<int> targetIds = input.VisibleToAllGroups ? [] : selectedGroupIds.ToHashSet();
+
+                foreach (var link in existing.Values.Where(link => !targetIds.Contains(link.GroupId)).ToList())
+                {
+                    DbContext.SectionGroups.Remove(link);
+                    section.GroupVisibility.Remove(link);
+                }
+
+                foreach (var groupId in targetIds.Where(groupId => !existing.ContainsKey(groupId)))
+                {
+                    var link = new SectionGroup { SectionId = section.Id, GroupId = groupId };
+                    section.GroupVisibility.Add(link);
+                }
+            }
+            else if (!input.VisibleToAllGroups)
+            {
+                foreach (var groupId in selectedGroupIds)
+                {
+                    entity.GroupVisibility.Add(new SectionGroup { GroupId = groupId });
+                }
+            }
+
+            await DbContext.SaveChangesAsync();
+
+            await Audit.RecordAsync(
+                scope,
+                Id is null ? "section.created" : "section.updated",
+                "section",
+                entity.Id.ToString(),
+                T.S($"Предмет «{entity.Title}»; видимость: {(entity.VisibleToAllGroups ? "все группы" : $"групп: {selectedGroupIds.Count}")}."));
+        }
+        catch (Exception)
+        {
+            formError = "Не удалось сохранить предмет. Проверьте данные и попробуйте ещё раз.";
+            isSaving = false;
+            return;
+        }
+
+        NavigationManager.NavigateTo($"sections?saved={(Id is null ? "created" : "updated")}");
+    }
+
+    private sealed class SectionInput
+    {
+        [Required(ErrorMessage = "Укажите название предмета.")]
+        [StringLength(200, ErrorMessage = "Название — не длиннее 200 символов.")]
+        public string Title { get; set; } = string.Empty;
+
+        [StringLength(2000, ErrorMessage = "Описание — не длиннее 2000 символов.")]
+        public string? Description { get; set; }
+
+        public string? Icon { get; set; }
+
+        public bool VisibleToAllGroups { get; set; } = true;
+
+        [Range(1, 999, ErrorMessage = "Порядок — от 1 до 999.")]
+        public int SortOrder { get; set; } = 1;
+    }
+}

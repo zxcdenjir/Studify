@@ -1,0 +1,58 @@
+@using System.Globalization
+@using Studify.Data
+
+<article class="video-card surface">
+    <a class="video-card-media" href="videos/@Video.Id" aria-label="Смотреть «@Video.Title»">
+        <span class="video-card-play"><Icon Name="video" Class="icon-lg"/></span>
+        <span class="video-card-format">@FormatLabel</span>
+    </a>
+
+    <div class="video-card-body">
+        <div class="video-card-meta">
+            @if (Video.Section is not null)
+            {
+                <a class="chip tone-brand" href="videos?section=@Video.SectionId">
+                    <Icon Name="grid" Class="icon-sm"/> @Video.Section.Title
+                </a>
+            }
+            @if (Video.Post is not null)
+            {
+                <a class="chip" href="posts/@Video.PostId">
+                    <Icon Name="post" Class="icon-sm"/> К теме
+                </a>
+            }
+        </div>
+
+        <h2><a href="videos/@Video.Id">@Video.Title</a></h2>
+
+        @if (!string.IsNullOrWhiteSpace(Video.Description))
+        {
+            <p>@Video.Description</p>
+        }
+
+        <div class="video-card-foot">
+            <span class="video-card-date">@DateLabel · @VideoFormat.Size(Video.SizeBytes)</span>
+            <div class="video-card-actions">
+                @if (IsStaff)
+                {
+                    <a class="btn btn-ghost btn-sm" href="videos/@Video.Id/edit">Изменить</a>
+                }
+                <a class="btn btn-soft btn-sm" href="videos/@Video.Id">
+                    Смотреть <Icon Name="arrow-right" Class="icon-sm"/>
+                </a>
+            </div>
+        </div>
+    </div>
+</article>
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter, EditorRequired] public Video Video { get; set; } = default!;
+
+    [Parameter] public bool IsStaff { get; set; }
+
+    private string FormatLabel => VideoFormat.Extension(Video.FileName);
+
+    private string DateLabel => Video.UploadedAt.ToLocalTime().ToString("d MMMM yyyy", Ru);
+}

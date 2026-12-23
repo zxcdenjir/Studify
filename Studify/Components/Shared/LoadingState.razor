@@ -1,0 +1,13 @@
+<div class="loading-state surface" role="status" aria-live="polite" aria-busy="true">
+    <div class="loading-skeleton" aria-hidden="true">
+        <span class="skeleton skeleton-heading"></span>
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line is-short"></span>
+    </div>
+    <span class="loading-text">@Title</span>
+</div>
+
+@code {
+    [Parameter] public string Title { get; set; } = "Загружаем данные";
+}

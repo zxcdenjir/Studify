@@ -1,0 +1,30 @@
+@inject TerminologyService T
+
+<nav class="setup-progress surface" aria-label="Шаги первоначальной настройки">
+    <ol>
+        @for (var index = 1; index <= TotalSteps; index++)
+        {
+            var number = index;
+            <li class="@(number == CurrentStep ? "is-current" : number < CurrentStep ? "is-done" : null)"
+                aria-current="@(number == CurrentStep ? "step" : null)">
+                <span class="setup-progress-number" aria-hidden="true">@(number < CurrentStep ? "✓" : number.ToString())</span>
+                <span class="setup-progress-label">@Title(number)</span>
+            </li>
+        }
+    </ol>
+</nav>
+
+@code {
+    public const int TotalSteps = 5;
+
+    [Parameter] public int CurrentStep { get; set; } = 1;
+
+    private string Title(int number) => number switch
+    {
+        1 => "Администратор",
+        2 => "Терминология",
+        3 => T.S("Преподаватели"),
+        4 => T.S("Группы"),
+        _ => "Импорт и завершение"
+    };
+}

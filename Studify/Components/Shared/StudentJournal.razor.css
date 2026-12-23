@@ -1,0 +1,299 @@
+.journal-subjects {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.journal-empty {
+    padding: 18px 0 8px;
+}
+
+.journal-subject {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    overflow: hidden;
+}
+
+.journal-subject-head {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) auto 120px;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-raised);
+}
+
+.journal-subject-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+}
+
+.journal-subject-title {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.35;
+}
+
+.journal-subject-title strong {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink-900);
+    overflow-wrap: anywhere;
+}
+
+.journal-subject-title small {
+    font-size: 12px;
+    color: var(--ink-500);
+    font-variant-numeric: tabular-nums;
+}
+
+.journal-progress {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--surface-sunken);
+    overflow: hidden;
+}
+
+.journal-progress > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+    transition: width var(--m-slide) var(--ease);
+}
+
+.journal-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+}
+
+.journal-scroll:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.journal-table {
+    width: 100%;
+    min-width: 860px;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 13px;
+}
+
+.journal-table thead th {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink-500);
+    font-size: 11.5px;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.journal-table thead th:first-child {
+    min-width: 240px;
+}
+
+.journal-topic-row th {
+    padding: 8px 12px;
+    background: var(--surface-sunken);
+    color: var(--ink-700);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.journal-topic-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 100%;
+    vertical-align: middle;
+}
+
+.journal-topic-label > span {
+    min-width: 0;
+}
+
+.journal-topic-row th .icon {
+    flex: none;
+    color: var(--ink-400);
+}
+
+.journal-row td,
+.journal-row th {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    vertical-align: middle;
+    text-align: left;
+}
+
+.journal-row:last-child td,
+.journal-row:last-child th {
+    border-bottom: 0;
+}
+
+.journal-task-cell {
+    min-width: 240px;
+    max-width: 360px;
+    font-weight: 500;
+}
+
+.journal-row.is-actionable .journal-task-cell {
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.journal-task-link {
+    display: block;
+    color: var(--ink-900);
+    font-weight: 500;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    text-decoration: none;
+}
+
+.journal-task-link:hover {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.journal-revision {
+    display: inline-block;
+    margin-top: 4px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.journal-kind {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--surface-sunken);
+    color: var(--ink-500);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.journal-kind.is-practical {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+}
+
+.journal-date {
+    color: var(--ink-500);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.journal-date.is-overdue {
+    color: var(--red-pen);
+}
+
+.journal-row .chip {
+    white-space: nowrap;
+}
+
+.journal-score {
+    font-weight: 600;
+    color: var(--ink-900);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.journal-percent {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.journal-percent.is-high { color: var(--green); }
+.journal-percent.is-mid { color: var(--amber); }
+.journal-percent.is-low { color: var(--red-pen); }
+.journal-percent.is-empty,
+.journal-score:empty { color: var(--ink-400); }
+
+.journal-table tfoot th,
+.journal-table tfoot td {
+    padding: 10px 12px;
+    border-top: 1px solid var(--line);
+    background: var(--surface-raised);
+    font-size: 12.5px;
+    text-align: left;
+}
+
+.journal-table tfoot th {
+    color: var(--ink-900);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.journal-total-text {
+    color: var(--ink-500);
+    font-variant-numeric: tabular-nums;
+}
+
+.journal-total-avg {
+    color: var(--ink-900);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.journal-total-avg.is-empty {
+    color: var(--ink-400);
+    font-weight: 500;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .journal-row:hover td,
+    .journal-row:hover th {
+        background: var(--surface-raised);
+    }
+}
+
+@media (max-width: 720px) {
+    .journal-subject-head {
+        grid-template-columns: 34px minmax(0, 1fr);
+        row-gap: 8px;
+    }
+
+    .journal-subject-head > .chip {
+        grid-column: 2;
+        justify-self: start;
+    }
+
+    .journal-progress {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .journal-progress > span {
+        transition: none;
+    }
+}

@@ -1,0 +1,135 @@
+@page "/videos/{Id:int}"
+@attribute [Authorize]
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using Studify.Data
+@using Studify.Services
+
+@inject ApplicationDbContext DbContext
+@inject UserScopeService ScopeService
+
+<PageTitle>@(video?.Title ?? "Видеоролик") — Studify</PageTitle>
+
+@if (isLoading)
+{
+    <LoadingState Title="Загружаем видеоролик"/>
+}
+else if (video is null)
+{
+    <div class="empty-state surface is-alert">
+        <Icon Name="alert"/>
+        <h3>Видеоролик не найден</h3>
+        <p>Возможно, его удалили. Вернитесь к списку видеороликов.</p>
+        <a class="btn btn-ghost btn-sm mt-3" href="videos">К видеороликам</a>
+    </div>
+}
+else
+{
+    <nav class="video-breadcrumbs" aria-label="Навигация по предмету">
+        <a href="videos">
+            <span class="icon-back"><Icon Name="arrow-right" Class="icon-sm"/></span> Видеоролики
+        </a>
+        @if (video.Section is not null)
+        {
+            <span aria-hidden="true">/</span>
+            <a href="videos?section=@video.SectionId">@video.Section.Title</a>
+        }
+    </nav>
+
+    @if (!string.IsNullOrEmpty(statusMessage))
+    {
+        <div class="alert alert-success mb-3" role="status">@statusMessage</div>
+    }
+
+    <article class="video-view">
+        <header class="video-view-head">
+            <div class="video-view-meta">
+                @if (video.Section is not null)
+                {
+                    <a class="chip tone-brand" href="videos?section=@video.SectionId">
+                        <Icon Name="grid" Class="icon-sm"/> @video.Section.Title
+                    </a>
+                }
+                @if (video.Post is not null)
+                {
+                    <a class="chip" href="posts/@video.PostId">
+                        <Icon Name="post" Class="icon-sm"/> @video.Post.Title
+                    </a>
+                }
+                <span>@DateLabel</span>
+                <span>@VideoFormat.Size(video.SizeBytes)</span>
+                @if (!string.IsNullOrWhiteSpace(video.Author?.FullName))
+                {
+                    <span class="video-view-author">@video.Author.FullName</span>
+                }
+            </div>
+
+            <h1 class="video-view-title">@video.Title</h1>
+
+            @if (canManage)
+            {
+                <div class="video-view-actions">
+                    <a class="btn btn-ghost btn-sm" href="videos/@video.Id/edit">
+                        <Icon Name="pen" Class="icon-sm"/> Изменить видеоролик
+                    </a>
+                </div>
+            }
+        </header>
+
+        <div class="video-player">
+            <video controls preload="metadata" playsinline src="videos/@video.Id/file">
+                Ваш браузер не поддерживает встроенное видео.
+                <a href="videos/@video.Id/file">Открыть файл отдельно</a>.
+            </video>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(video.Description))
+        {
+            <div class="video-view-description">@video.Description</div>
+        }
+    </article>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter]
+    public int Id { get; set; }
+
+    [SupplyParameterFromQuery(Name = "saved")]
+    public string? Saved { get; set; }
+
+    private Video? video;
+    private bool canManage;
+    private bool isLoading = true;
+
+    private string? statusMessage => Saved switch
+    {
+        "created" => "Видеоролик добавлен.",
+        "updated" => "Изменения сохранены.",
+        _ => null
+    };
+
+    private string DateLabel => video is null
+        ? string.Empty
+        : $"добавлен {video.UploadedAt.ToLocalTime().ToString("d MMMM yyyy", Ru)}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var scope = await ScopeService.GetAsync();
+
+        video = await DbContext.Videos
+            .AsNoTracking()
+            .Include(item => item.Section)
+            .Include(item => item.Post)
+            .Include(item => item.Author)
+            .VisibleVideos(scope)
+            .FirstOrDefaultAsync(item => item.Id == Id);
+
+        canManage = video is not null && scope.CanManageVideo(video);
+
+        isLoading = false;
+    }
+}

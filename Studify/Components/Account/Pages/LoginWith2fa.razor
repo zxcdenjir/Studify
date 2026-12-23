@@ -1,0 +1,103 @@
+﻿@page "/Account/LoginWith2fa"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using Studify.Data
+
+@inject SignInManager<ApplicationUser> SignInManager
+@inject UserManager<ApplicationUser> UserManager
+@inject IdentityRedirectManager RedirectManager
+@inject ILogger<LoginWith2fa> Logger
+
+<PageTitle>Двухфакторная аутентификация — Studify</PageTitle>
+
+<section class="account-page">
+    <header class="account-head">
+        <h1>Двухфакторная аутентификация</h1>
+        <p>Вход защищён приложением-аутентификатором. Введите код из приложения.</p>
+    </header>
+
+    <div class="account-card surface">
+        <StatusMessage Message="@message"/>
+
+        <EditForm Model="Input" FormName="login-with-2fa" OnValidSubmit="OnValidSubmitAsync" method="post">
+            <input type="hidden" name="ReturnUrl" value="@ReturnUrl"/>
+            <input type="hidden" name="RememberMe" value="@RememberMe"/>
+            <DataAnnotationsValidator/>
+            <ValidationSummary class="text-danger" role="alert"/>
+
+            <div class="field">
+                <label for="Input.TwoFactorCode" class="form-label">Код аутентификатора</label>
+                <InputText @bind-Value="Input.TwoFactorCode" id="Input.TwoFactorCode" class="form-control" autocomplete="off"/>
+                <ValidationMessage For="() => Input.TwoFactorCode" class="text-danger"/>
+            </div>
+
+            <div class="form-check mb-4">
+                <InputCheckbox @bind-Value="Input.RememberMachine" id="remember-machine" class="form-check-input"/>
+                <label for="remember-machine" class="form-check-label">Запомнить это устройство</label>
+            </div>
+
+            <button type="submit" class="btn btn-primary w-100">Войти</button>
+        </EditForm>
+
+        <div class="account-links">
+            <a href="Account/LoginWithRecoveryCode?ReturnUrl=@ReturnUrl">Войти с помощью кода восстановления</a>
+        </div>
+    </div>
+</section>
+
+@code {
+    private string? message;
+    private ApplicationUser user = default!;
+
+    [SupplyParameterFromForm] private InputModel Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+
+    [SupplyParameterFromQuery] private bool RememberMe { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+
+        // Ensure the user has gone through the username & password screen first
+        user = await SignInManager.GetTwoFactorAuthenticationUserAsync() ??
+               throw new InvalidOperationException("Не удалось загрузить пользователя для двухфакторной аутентификации.");
+    }
+
+    private async Task OnValidSubmitAsync()
+    {
+        var authenticatorCode = Input.TwoFactorCode!.Replace(" ", string.Empty).Replace("-", string.Empty);
+        var result = await SignInManager.TwoFactorAuthenticatorSignInAsync(authenticatorCode, RememberMe, Input.RememberMachine);
+        var userId = await UserManager.GetUserIdAsync(user);
+
+        if (result.Succeeded)
+        {
+            Logger.LogInformation("User with ID '{UserId}' logged in with 2fa.", userId);
+            RedirectManager.RedirectTo(ReturnUrl);
+        }
+        else if (result.IsLockedOut)
+        {
+            Logger.LogWarning("User with ID '{UserId}' account locked out.", userId);
+            RedirectManager.RedirectTo("Account/Lockout");
+        }
+        else
+        {
+            Logger.LogWarning("Invalid authenticator code entered for user with ID '{UserId}'.", userId);
+            message = "Ошибка: неверный код аутентификатора.";
+        }
+    }
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "Поле обязательно для заполнения.")]
+        [StringLength(7, ErrorMessage = "Поле «{0}» должно содержать от {2} до {1} символов.", MinimumLength = 6)]
+        [DataType(DataType.Text)]
+        [Display(Name = "Код аутентификатора")]
+        public string? TwoFactorCode { get; set; }
+
+        [Display(Name = "Запомнить это устройство")]
+        public bool RememberMachine { get; set; }
+    }
+
+}

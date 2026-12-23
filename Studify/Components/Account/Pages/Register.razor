@@ -1,0 +1,242 @@
+﻿@page "/Account/Register"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using Studify.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject ILogger<Register> Logger
+@inject NavigationManager NavigationManager
+@inject IdentityRedirectManager RedirectManager
+@inject ApplicationDbContext DbContext
+@inject SystemSettingsService SettingsService
+@inject TerminologyService T
+
+<PageTitle>Регистрация — Studify</PageTitle>
+
+<section class="account-page">
+    <header class="account-head">
+        <h1>Регистрация</h1>
+        @if (registrationMode == RegistrationMode.Closed)
+        {
+            <p>Самостоятельная регистрация на этом сервере закрыта. Учётную запись создаёт администратор.</p>
+        }
+        else if (registrationMode == RegistrationMode.InviteOnly)
+        {
+            <p>@T.S("Для регистрации нужен код приглашения. Получите его у администратора или преподавателя.")</p>
+        }
+        else
+        {
+            <p>@T.S("Новая учётная запись получит роль студента, привяжется к выбранной группе и сразу позволит войти.")</p>
+        }
+    </header>
+
+    <div class="account-card surface">
+        <StatusMessage Message="@Message"/>
+        @if (isLoading)
+        {
+            <p class="text-muted mb-0">Загружаем форму регистрации…</p>
+        }
+        else if (registrationMode == RegistrationMode.Closed)
+        {
+            <div class="alert alert-info mb-0" role="status">
+                Если у вас ещё нет учётной записи, обратитесь к администратору.
+            </div>
+            <div class="account-links">
+                <a href="@(NavigationManager.GetUriWithQueryParameters("Account/Login", new Dictionary<string, object?> { ["ReturnUrl"] = ReturnUrl }))">Перейти ко входу</a>
+            </div>
+        }
+        else
+        {
+        <EditForm Model="Input" method="post" OnValidSubmit="RegisterUser" FormName="register">
+            <DataAnnotationsValidator/>
+            <ValidationSummary class="text-danger" role="alert"/>
+
+            <div class="field">
+                <label for="Input.FullName" class="form-label">ФИО</label>
+                <InputText @bind-Value="Input.FullName" id="Input.FullName" class="form-control" autocomplete="name" aria-required="true" placeholder="Иванов Иван Иванович"/>
+                <ValidationMessage For="() => Input.FullName"/>
+            </div>
+
+            @if (registrationMode == RegistrationMode.InviteOnly)
+            {
+                <div class="field">
+                    <label for="Input.InviteCode" class="form-label">Код приглашения</label>
+                    <InputText @bind-Value="Input.InviteCode" id="Input.InviteCode" class="form-control" autocomplete="off" required aria-required="true" placeholder="Код от администратора"/>
+                    <ValidationMessage For="() => Input.InviteCode"/>
+                    <div class="text-danger" role="alert">@inviteError</div>
+                </div>
+            }
+
+            <div class="field">
+                <label for="Input.Email" class="form-label">Email (логин)</label>
+                <InputText @bind-Value="Input.Email" id="Input.Email" class="form-control" autocomplete="username" aria-required="true" placeholder="name@example.com"/>
+                <div class="form-text">Этот адрес будет использоваться как логин для входа.</div>
+                <ValidationMessage For="() => Input.Email"/>
+            </div>
+
+            <div class="field">
+                <label for="Input.GroupName" class="form-label">@T.S("Группа")</label>
+                <InputText @bind-Value="Input.GroupName" id="Input.GroupName" class="form-control" list="group-options" autocomplete="off" required aria-required="true" aria-describedby="group-error" placeholder="@(T.IsSchoolMode ? "Например, 10А" : "Например, ИВ1-23-1")"/>
+                <datalist id="group-options">
+                    @foreach (var group in groups)
+                    {
+                        <option value="@group.Name"></option>
+                    }
+                </datalist>
+                <div class="form-text">@T.S("Начните вводить номер группы и выберите её из списка.")</div>
+                <ValidationMessage For="() => Input.GroupName"/>
+                <div id="group-error" class="text-danger" role="alert">@groupError</div>
+            </div>
+
+            <div class="field">
+                <label for="Input.Password" class="form-label">Пароль</label>
+                <InputText type="password" @bind-Value="Input.Password" id="Input.Password" class="form-control" autocomplete="new-password" aria-required="true" placeholder="Не короче 6 символов"/>
+                <ValidationMessage For="() => Input.Password"/>
+            </div>
+
+            <div class="field">
+                <label for="Input.ConfirmPassword" class="form-label">Подтверждение пароля</label>
+                <InputText type="password" @bind-Value="Input.ConfirmPassword" id="Input.ConfirmPassword" class="form-control" autocomplete="new-password" aria-required="true" placeholder="Повторите пароль"/>
+                <ValidationMessage For="() => Input.ConfirmPassword"/>
+            </div>
+
+            <button type="submit" class="btn btn-primary w-100">Создать аккаунт</button>
+        </EditForm>
+
+        <div class="account-links">
+            <span class="text-muted">Уже есть учётная запись? <a href="@(NavigationManager.GetUriWithQueryParameters("Account/Login", new Dictionary<string, object?> { ["ReturnUrl"] = ReturnUrl }))">Войти</a></span>
+        </div>
+        }
+    </div>
+</section>
+
+@code {
+    private IEnumerable<IdentityError>? identityErrors;
+    private List<Group> groups = [];
+    private string? groupError;
+    private string? inviteError;
+    private RegistrationMode registrationMode = RegistrationMode.Open;
+    private string storedInviteCode = string.Empty;
+    private bool isLoading = true;
+
+    [SupplyParameterFromForm] private InputModel Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+
+    private string? Message => identityErrors is null ? null : $"Ошибка: {string.Join(", ", identityErrors.Select(error => error.Description))}";
+
+    protected override void OnInitialized()
+    {
+        Input ??= new();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var settings = await SettingsService.GetAsync();
+            registrationMode = settings.RegistrationMode;
+            storedInviteCode = settings.RegistrationInviteCode ?? string.Empty;
+            groups = await DbContext.Groups.OrderBy(group => group.Name).ToListAsync();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить настройки регистрации");
+            groupError = "Не удалось загрузить форму регистрации. Обновите страницу.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    public async Task RegisterUser(EditContext editContext)
+    {
+        groupError = null;
+        inviteError = null;
+
+        // Проверяем режим повторно на сервере: настройки могли изменить после открытия страницы.
+        var currentSettings = await SettingsService.GetAsync();
+        if (currentSettings.RegistrationMode == RegistrationMode.Closed)
+        {
+            registrationMode = RegistrationMode.Closed;
+            return;
+        }
+
+        if (currentSettings.RegistrationMode == RegistrationMode.InviteOnly
+            && !string.Equals(Input.InviteCode?.Trim(), currentSettings.RegistrationInviteCode, StringComparison.Ordinal))
+        {
+            inviteError = "Неверный код приглашения.";
+            return;
+        }
+
+        var group = groups.SingleOrDefault(group => group.Name == Input.GroupName.Trim());
+        if (group is null)
+        {
+            groupError = T.S("Выберите группу из списка.");
+            return;
+        }
+
+        var email = Input.Email.Trim();
+        var user = new ApplicationUser
+        {
+            FullName = Input.FullName.Trim(),
+            UserName = email,
+            Email = email,
+            EmailConfirmed = true,
+            GroupId = group.Id
+        };
+        var result = await UserManager.CreateAsync(user, Input.Password);
+
+        if (!result.Succeeded)
+        {
+            identityErrors = result.Errors;
+            return;
+        }
+
+        var roleResult = await UserManager.AddToRoleAsync(user, ApplicationRoles.Student);
+        if (!roleResult.Succeeded)
+        {
+            await UserManager.DeleteAsync(user);
+            identityErrors = roleResult.Errors;
+            return;
+        }
+
+        Logger.LogInformation("User created a new account with password.");
+        await SignInManager.SignInAsync(user, isPersistent: false);
+        RedirectManager.RedirectTo(ReturnUrl);
+    }
+
+    private sealed class InputModel
+    {
+        public string InviteCode { get; set; } = "";
+
+        [Required(ErrorMessage = "Укажите ФИО.")]
+        [StringLength(150, ErrorMessage = "ФИО должно содержать не более {1} символов.")]
+        [Display(Name = "ФИО")]
+        public string FullName { get; set; } = "";
+
+        [Required(ErrorMessage = "Поле обязательно для заполнения.")]
+        [EmailAddress(ErrorMessage = "Укажите корректный адрес электронной почты.")]
+        [Display(Name = "Электронная почта")]
+        public string Email { get; set; } = "";
+
+        [Required(ErrorMessage = "Поле обязательно для заполнения.")]
+        public string GroupName { get; set; } = "";
+
+        [Required(ErrorMessage = "Поле обязательно для заполнения.")]
+        [StringLength(100, ErrorMessage = "Поле «{0}» должно содержать от {2} до {1} символов.", MinimumLength = 6)]
+        [DataType(DataType.Password)]
+        [Display(Name = "Пароль")]
+        public string Password { get; set; } = "";
+
+        [DataType(DataType.Password)]
+        [Display(Name = "Подтверждение пароля")]
+        [Compare("Password", ErrorMessage = "Пароль и его подтверждение не совпадают.")]
+        public string ConfirmPassword { get; set; } = "";
+    }
+
+}
