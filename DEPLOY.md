@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/zxcdenjir/Studify/main/scripts/inst
   --connection-string "Host=db.example.ru;Port=5432;Database=studify;Username=studify;Password=секрет"
 ```
 
-Вместо строки подключения можно указать `--db-host`, `--db-port`, `--db-name`, `--db-user` и пароль через `--db-password` или переменную `STUDIFY_DB_PASSWORD`. Пользователю БД нужно право создавать таблицы в схеме `public` (миграции применяет само приложение). Studify работает только с PostgreSQL (встроенного SQLite, как у Gitea, нет), поэтому установщик либо поднимает локальный сервер, либо подключается к внешнему.
+Вместо строки подключения можно указать `--db-host`, `--db-port`, `--db-name`, `--db-user` и пароль через `--db-password` или переменную `STUDIFY_DB_PASSWORD`. Пользователю БД нужно право создавать таблицы в схеме `public` (миграции применяет само приложение). Studify работает только с PostgreSQL, поэтому установщик либо поднимает локальный сервер, либо подключается к внешнему.
 
 Параметры: `--version v1.2.3` (или `latest`), `--port`, `--install-dir`, `--data-dir`, `--config-dir`, `--user`, `--tarball PATH|URL`, `--repo OWNER/REPO`; переменные `STUDIFY_REPO`, `STUDIFY_TARBALL`, `STUDIFY_CONNECTION_STRING`, `STUDIFY_DB_PASSWORD`, `STUDIFY_SHA256`; справка — `bash scripts/install.sh --help`.
 

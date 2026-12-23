@@ -34,7 +34,7 @@
 
 ## Установка на Linux одной командой (без Docker)
 
-Для Linux с systemd (x86_64 или aarch64) есть установщик в духе Gitea: одна команда скачивает готовый self-contained релиз с GitHub, настраивает PostgreSQL, раскладывает приложение и включает systemd-службу.
+Для Linux с systemd (x86_64 или aarch64) есть установщик: одна команда скачивает готовый self-contained релиз с GitHub, настраивает PostgreSQL, разворачивает приложение и включает systemd-службу.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zxcdenjir/Studify/main/scripts/install.sh | sudo bash
@@ -74,7 +74,7 @@ curl -fsSL https://raw.githubusercontent.com/zxcdenjir/Studify/main/scripts/inst
   --connection-string "Host=db.example.ru;Port=5432;Database=studify;Username=studify;Password=секрет"
 ```
 
-Вместо строки подключения можно указать `--db-host`, `--db-port`, `--db-name`, `--db-user` и пароль через `--db-password` или `STUDIFY_DB_PASSWORD`. В отличие от Gitea со встроенным SQLite, Studify работает только с PostgreSQL: установщик либо поднимает локальный сервер, либо подключается к внешнему.
+Вместо строки подключения можно указать `--db-host`, `--db-port`, `--db-name`, `--db-user` и пароль через `--db-password` или `STUDIFY_DB_PASSWORD`. Studify работает только с PostgreSQL: установщик либо поднимает локальный сервер, либо подключается к внешнему.
 
 Обновление — повторный запуск той же команды: `/etc/studify/studify.env` и данные в `/var/lib/studify` сохраняются; если новая версия не запустилась, установщик вернёт предыдущую. Версия выбирается параметром `--version v1.2.3` (по умолчанию `latest`). Для офлайн-установки подойдёт `--tarball /путь/studify-linux-x64.tar.gz` (контрольная сумма — `STUDIFY_SHA256` или файл `.sha256` рядом). Полный список параметров: `bash scripts/install.sh --help`; резервное копирование, обновление и откат — в [DEPLOY.md](DEPLOY.md).
 
