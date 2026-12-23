@@ -1,0 +1,8 @@
+# Локальная разработка: публикует PostgreSQL на localhost для запуска приложения
+# через `dotnet run` на хосте.
+# Пример:
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d postgres
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${STUDIFY_DB_PORT:-5432}:5432"

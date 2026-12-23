@@ -129,20 +129,59 @@ STUDIFY_IMAGE=ghcr.io/zxcdenjir/studify:latest
 
 ## Локальная разработка
 
-Нужны .NET 10 SDK и PostgreSQL.
+Разработка не привязана к Linux: Studify — обычное приложение .NET 10, которое запускается на Windows, Linux и macOS. Linux/systemd-установщик и Docker Compose — это только способы поставки. Для работы нужны .NET 10 SDK, PostgreSQL (локально, в Docker или на внешнем сервере) и EF CLI (`dotnet tool install --global dotnet-ef --version 10.0.16`, если ещё не установлен); SQLite не поддерживается.
+
+### Вариант 1: PostgreSQL в Docker, приложение локально
+
+Удобно для повседневной разработки на Windows/Linux/macOS: база живёт в контейнере, а приложение запускается через `dotnet run` с быстрой пересборкой.
+
+```bash
+cp .env.example .env
+# откройте .env и задайте POSTGRES_PASSWORD
+
+# поднимаем только PostgreSQL (порт будет доступен на 127.0.0.1:5432)
+docker compose -f compose.yaml -f compose.dev.yaml up -d postgres
+
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=studify;Username=studify;Password=<пароль из .env>" --project Studify
+dotnet ef database update --project Studify --startup-project Studify
+dotnet run --project Studify --launch-profile http
+```
+
+Приложение откроется на `http://localhost:5055`. Профиль `https` дополнительно поднимает `https://localhost:7014`. Остановить базу: `docker compose -f compose.yaml -f compose.dev.yaml down` (данные в томе `studify-db` сохраняются).
+
+### Вариант 2: PostgreSQL установлен на компьютере
+
+Установите PostgreSQL 17 для Windows/Linux и создайте роль и базу, например:
+
+```sql
+CREATE ROLE studify LOGIN PASSWORD 'ваш-пароль';
+CREATE DATABASE studify OWNER studify;
+```
+
+Затем укажите строку подключения через user secrets или переменную `ConnectionStrings__DefaultConnection`, примените миграции и запустите приложение:
+
+```powershell
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=studify;Username=studify;Password=..." --project Studify
+dotnet ef database update --project Studify --startup-project Studify
+dotnet run --project Studify --launch-profile http
+```
+
+### Вариант 3: всё в Docker Compose
+
+```bash
+cp .env.example .env
+# откройте .env и задайте POSTGRES_PASSWORD
+docker compose up -d --build
+```
+
+Приложение откроется на `http://localhost:8080`. После изменений в коде пересоберите контейнер: `docker compose up -d --build studify`.
+
+### Сборка и тесты
 
 ```powershell
 dotnet build Studify.slnx
 dotnet test Studify.Tests/Studify.Tests.csproj
-
-# строка подключения — user secrets или переменная окружения
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=studify;Username=studify;Password=..." --project Studify
-dotnet ef database update --project Studify --startup-project Studify
-
-dotnet run --project Studify --launch-profile https
 ```
-
-Приложение откроется на `http://localhost:5055` и `https://localhost:7014`.
 
 ## Пользователи и администраторы
 

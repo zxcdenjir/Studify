@@ -4,6 +4,7 @@ obj/
 riderModule.iml
 /_ReSharper.Caches/
 .idea/
+.vs/
 
 # Файлы, загруженные к заданиям
 Studify/App_Data/
@@ -13,6 +14,8 @@ backups/
 TestResults/
 .env
 dist/
+publish/
+publish-test/
 
 # E2E (Playwright)
 e2e/node_modules/
@@ -22,4 +25,5 @@ e2e/blob-report/
 
 # Внутренние материалы (не публикуются)
 .internal/
+PLAN.md
 *.docx
